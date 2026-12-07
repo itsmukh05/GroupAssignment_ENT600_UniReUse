@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Admin{% endblock %}
+{% block content %}
+<h1>Admin dashboard</h1>
+<div class="stats">
+  <div><b>{{ stats.users }}</b>Users</div><div><b>{{ stats.listings }}</b>Live listings</div>
+  <div><b>{{ stats.deals }}</b>Deals in progress</div><div><b>{{ stats.free }}</b>Free giveaways</div>
+</div>
+<h2>Reported listings</h2>
+{% if reports %}
+<table class="tbl">
+  <tr><th>Listing</th><th>Reason</th><th>By</th><th>Status</th><th></th></tr>
+  {% for r in reports %}
+  <tr><td>{% if r.title %}<a href="{{ url_for('listing', lid=r.listing_id) }}">{{ r.title }}</a>{% else %}<i>deleted</i>{% endif %}</td>
+    <td>{{ r.reason }}</td><td>{{ r.reporter }}</td><td>{{ 'Resolved' if r.resolved else 'Open' }}</td>
+    <td class="row nf">
+      {% if not r.resolved %}<form method="post" action="{{ url_for('resolve', rid=r.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn sm ghost">Resolve</button></form>{% endif %}
+      {% if r.title %}<form method="post" action="{{ url_for('delete_listing', lid=r.listing_id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn sm danger">Remove listing</button></form>{% endif %}
+    </td></tr>{% endfor %}
+</table>
+{% else %}<p class="empty">No reports. 🎉</p>{% endif %}
+<h2>Users</h2>
+<table class="tbl"><tr><th>Name</th><th>Email</th><th>Verified</th><th>Joined</th></tr>
+{% for u in users %}<tr><td>{{ u.name }}</td><td>{{ u.email }}</td><td>{{ '✔' if u.verified else '✗' }}</td><td>{{ u.created[:10] }}</td></tr>{% endfor %}</table>
+{% endblock %}

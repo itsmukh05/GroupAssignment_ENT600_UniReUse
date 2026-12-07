@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Chat{% endblock %}
+{% block content %}
+<h1>💬 Messages</h1>
+{% if threads %}
+<div class="threads">
+  {% for t in threads %}
+  <a class="thread {{ 'unread' if t.unread }}" href="{{ url_for('chat', lid=t.listing_id, other=t.other_id) }}">
+    <div class="avatar">{{ t.other_name[0] }}</div>
+    <div><b>{{ t.other_name }}</b> · <span class="muted">{{ t.title }}</span>{% if t.unread %}<span class="unread-dot">{{ t.unread }} new</span>{% endif %}<br>
+      <span>{{ '💰 ' if t.kind == 'offer' else '' }}{{ t.body[:80] }}</span></div>
+    <small>{{ t.created[5:16] }}</small>
+  </a>{% endfor %}
+</div>
+{% else %}<p class="empty">No conversations yet. Open a listing and tap "Chat with seller".</p>{% endif %}
+{% endblock %}

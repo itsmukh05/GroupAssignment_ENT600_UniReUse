@@ -1,0 +1,17 @@
+<a class="card" href="{{ url_for('listing', lid=i.id) }}">
+  <div class="thumb">
+    {% if i.image %}<img src="{{ url_for('static', filename='uploads/' ~ i.image) }}" alt="">
+    {% else %}<span class="emoji">{{ CATEGORIES.get(i.category, '📦') }}</span>{% endif %}
+    {% if i.is_bundle %}<span class="tag tag-bundle">📦 Move-Out Bundle</span>{% endif %}
+    {% if i.type == 'free' %}<span class="tag free">FREE</span>
+    {% elif i.type == 'exchange' %}<span class="tag swap">🔄 SWAP ONLY</span>
+    {% elif i.allow_swap %}<span class="tag swapok">🔄 Swap OK</span>{% endif %}
+    {% if i.status != 'Available' %}<span class="tag st {{ i.status|lower }}">{{ i.status }}</span>{% endif %}
+  </div>
+  <div class="cbody">
+    <div class="price">{% if i.type == 'free' %}Free{% elif i.type == 'exchange' %}Swap{% else %}{{ i.price|rm }}{% endif %}</div>
+    <div class="ttl">{{ i.title }}</div>
+    <div class="meta">📍 {{ i.location }}</div>
+    <div class="meta">{{ i.condition }}{% if i.is_bundle and i.expires_at %} · ⏳ {{ time_left(i.expires_at) }}{% endif %}</div>
+  </div>
+</a>

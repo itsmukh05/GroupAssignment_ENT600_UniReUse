@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block content %}
+{% if not filtered %}
+<section class="hero">
+  <h1>Buy, swap &amp; give away with students on your campus.</h1>
+  <p>Verified university emails only · meet at campus points · graduating? List everything in one Move-Out Bundle.</p>
+  <a class="btn" href="{{ url_for('sell') }}">Sell something</a>
+  <a class="btn ghost" href="{{ url_for('sell', bundle=1) }}">📦 Move-Out Bundle</a>
+  <div class="pills"><span>✔ Verified students</span><span>💰 Offers &amp; special prices</span><span>🔄 Swaps</span><span>♻️ Reuse more</span></div>
+</section>
+<div class="cats">
+  {% for name, ic in CATEGORIES.items() %}
+    <a class="cat" href="{{ url_for('index', category=name) }}"><span>{{ ic }}</span>{{ name }}</a>
+  {% endfor %}
+</div>
+{% if moving %}
+<h2>⏳ Moving out soon <small>grab them before they leave campus</small></h2>
+<div class="grid">{% for i in moving %}{% include "_card.html" %}{% endfor %}</div>
+{% endif %}
+{% endif %}
+
+<div class="layout">
+  <aside class="filters">
+    <form method="get">
+      <input type="hidden" name="q" value="{{ q }}">
+      <label>Category
+        <select name="category"><option value="">All</option>
+        {% for c in CATEGORIES %}<option {{ 'selected' if c==cat }}>{{ c }}</option>{% endfor %}</select></label>
+      <label>Campus location
+        <select name="location"><option value="">Anywhere on campus</option>
+        {% for c in LOCATIONS %}<option {{ 'selected' if c==loc }}>{{ c }}</option>{% endfor %}</select></label>
+      <label>Listing type
+        <select name="type"><option value="">All</option>
+        {% for k,v in TYPES.items() %}<option value="{{ k }}" {{ 'selected' if k==typ }}>{{ v }}</option>{% endfor %}</select></label>
+      <label>Condition
+        <select name="condition"><option value="">Any</option>
+        {% for c in CONDITIONS %}<option {{ 'selected' if c==cond }}>{{ c }}</option>{% endfor %}</select></label>
+      <label>Price (RM)
+        <div class="row"><input type="number" name="min" placeholder="Min" value="{{ pmin if pmin is not none }}">
+        <input type="number" name="max" placeholder="Max" value="{{ pmax if pmax is not none }}"></div></label>
+      <label>Sort by
+        <select name="sort">
+          <option value="new" {{ 'selected' if sort=='new' }}>Newest</option>
+          <option value="low" {{ 'selected' if sort=='low' }}>Price: low → high</option>
+          <option value="high" {{ 'selected' if sort=='high' }}>Price: high → low</option>
+          <option value="pop" {{ 'selected' if sort=='pop' }}>Most viewed</option></select></label>
+      <label class="chk"><input type="checkbox" name="swap" value="1" {{ 'checked' if swap }}> 🔄 Swap-friendly only</label>
+      <button class="btn full">Apply filters</button>
+      <a class="clear" href="{{ url_for('index') }}">Clear all</a>
+    </form>
+  </aside>
+  <section>
+    <h2>{{ 'Results' if filtered else 'Fresh on campus' }} <small>{{ items|length }} item{{ '' if items|length==1 else 's' }}</small></h2>
+    {% if items %}
+    <div class="grid">{% for i in items %}{% include "_card.html" %}{% endfor %}</div>
+    {% else %}<p class="empty">No items match. Try clearing filters.</p>{% endif %}
+  </section>
+</div>
+{% endblock %}

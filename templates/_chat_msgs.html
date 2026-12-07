@@ -1,0 +1,12 @@
+{% from "_offer_card.html" import offer_card with context %}
+{% for m in msgs %}
+  {% if m.kind == 'offer' and m.offer_id in offers %}
+    <div class="msg-offer">{{ offer_card(offers[m.offer_id], l, back) }}<small>{{ m.created[5:16] }}</small></div>
+  {% elif m.kind == 'system' %}
+    <div class="sysmsg">{{ m.body }}</div>
+  {% else %}
+    <div class="msg {{ 'me' if m.sender_id == g.user.id else 'them' }}">{{ m.body }}<small>{{ m.created[11:16] }}</small></div>
+  {% endif %}
+{% else %}
+  <p class="empty">Say hi and agree on a time and campus meet-up point 👋</p>
+{% endfor %}

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit listing' if editing else ('Move-Out Bundle' if is_bundle else 'Sell an item') }}{% endblock %}
+{% block content %}
+<div class="formbox wide">
+  <h1>{% if editing %}✏️ Edit listing{% elif is_bundle %}📦 Create Move-Out Bundle{% else %}Sell, swap or give away{% endif %}</h1>
+  {% if not editing %}
+  <p class="muted">{% if is_bundle %}Group everything you're clearing into one listing. It auto-expires so buyers act before you leave.
+    <a href="{{ url_for('sell') }}">Single item instead?</a>{% else %}Moving out? <a href="{{ url_for('sell', bundle=1) }}">Create a Move-Out Bundle</a> instead.{% endif %}</p>
+  {% endif %}
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="is_bundle" value="{{ 1 if is_bundle else 0 }}">
+    <label>Title <input name="title" required maxlength="80" value="{{ l.title|default('') }}" placeholder="{{ 'e.g. Complete hostel set - graduating!' if is_bundle else 'e.g. Standing fan 16 inch' }}"></label>
+    <div class="row">
+      <label>Category <select name="category">{% for c in CATEGORIES %}<option {{ 'selected' if c == l.category }}>{{ c }}</option>{% endfor %}</select></label>
+      <label>Condition <select name="condition">{% for c in CONDITIONS %}<option {{ 'selected' if c == (l.condition or 'Good') }}>{{ c }}</option>{% endfor %}</select></label>
+    </div>
+    <div class="row">
+      <label>Listing type <select name="type" id="type">{% for k,v in TYPES.items() %}<option value="{{ k }}" {{ 'selected' if k == (l.type or 'sell') }}>{{ v }}</option>{% endfor %}</select></label>
+      <label id="priceBox">{{ 'Bundle price (RM)' if is_bundle else 'Price (RM)' }} <input type="number" name="price" min="0" step="0.5" value="{{ l.price if l.price else '' }}"></label>
+    </div>
+    <label class="chk" id="swapChk"><input type="checkbox" name="allow_swap" value="1" {{ 'checked' if l.allow_swap }}> 🔄 Open to swap offers (buyers can propose one of their items)</label>
+    <label id="swapBox">Looking to swap for (optional) <input name="exchange_for" maxlength="80" value="{{ l.exchange_for or '' }}" placeholder="e.g. scientific calculator"></label>
+    <label>Collection / meet-up point <select name="location">{% for c in LOCATIONS %}<option {{ 'selected' if c == l.location }}>{{ c }}</option>{% endfor %}</select></label>
+    <label>Description <textarea name="description" rows="4" placeholder="Age, brand, defects, why you're selling…">{{ l.description or '' }}</textarea></label>
+    <label>Photo {% if editing and l.image %}<small>(leave empty to keep the current photo)</small>{% endif %}<input type="file" name="image" accept="image/*"></label>
+
+    {% if is_bundle %}
+    <fieldset><legend>Items in bundle</legend>
+      <div id="items">
+        {% for it in items %}<div class="row item"><input name="item_name" value="{{ it.name }}" placeholder="Item name"><input name="item_price" type="number" step="0.5" value="{{ it.price }}" placeholder="Value RM"></div>{% endfor %}
+        {% for _ in range(2 if not items else 1) %}<div class="row item"><input name="item_name" placeholder="Item name"><input name="item_price" type="number" step="0.5" placeholder="Individual value RM"></div>{% endfor %}
+      </div>
+      <button type="button" class="btn ghost sm" onclick="addItem()">+ Add item</button>
+    </fieldset>
+    <label>{{ 'Extend / relist for' if editing else 'Bundle expires in' }}
+      <select name="expire_days">{% if editing %}<option value="">Keep current expiry</option>{% endif %}
+        <option value="3">3 days</option><option value="7" {{ 'selected' if not editing }}>7 days</option><option value="14">14 days</option><option value="30">30 days</option></select></label>
+    {% endif %}
+    <button class="btn full">{{ 'Save changes' if editing else 'Publish listing' }}</button>
+  </form>
+</div>
+<script>
+const t=document.getElementById('type');
+function sync(){const v=t.value;
+  document.getElementById('priceBox').style.display=v==='sell'?'':'none';
+  document.getElementById('swapChk').style.display=v==='sell'?'':'none';}
+t.addEventListener('change',sync);sync();
+function addItem(){const d=document.querySelector('#items .item').cloneNode(true);
+  d.querySelectorAll('input').forEach(i=>i.value='');document.getElementById('items').appendChild(d);}
+</script>
+{% endblock %}

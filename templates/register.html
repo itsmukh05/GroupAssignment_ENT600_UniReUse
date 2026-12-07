@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Sign up{% endblock %}
+{% block content %}
+<div class="formbox">
+  <h1>Join your campus marketplace</h1>
+  <p class="muted">Use your university email so buyers know you're a real student.</p>
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>Full name <input name="name" required></label>
+    <label>University email <input type="email" name="email" required placeholder="name@student.uitm.edu.my"></label>
+    <label>Password <input type="password" name="password" required minlength="6"></label>
+    <label>Residential college / location <select name="college">{% for c in LOCATIONS %}<option>{{ c }}</option>{% endfor %}</select></label>
+    <button class="btn full">Create account</button>
+  </form>
+  <p class="muted">Already registered? <a href="{{ url_for('login') }}">Log in</a></p>
+</div>
+{% endblock %}

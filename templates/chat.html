@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Chat with {{ o.name }}{% endblock %}
+{% block content %}
+<div class="chatbox">
+  <div class="chathead">
+    <div><a href="{{ url_for('listing', lid=l.id) }}">← {{ l.title }}</a>
+      <span class="badge {{ l.status|lower }}">{{ l.status }}</span></div>
+    <span>with <b>{{ o.name }}</b> <span class="vbadge">✔ Verified</span></span>
+  </div>
+  <div class="msgs" id="msgs" data-feed="{{ url_for('chat_feed', lid=l.id, other=o.id) }}" data-sig="{{ sig }}">
+    {% include "_chat_msgs.html" %}
+  </div>
+
+  {% if not is_seller and l.status == 'Available' and not open_offer %}
+  <div class="quick">
+    {% if l.type == 'sell' %}
+      <form method="post" action="{{ url_for('make_offer', lid=l.id) }}">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="next" value="{{ back }}">
+        <input type="number" name="amount" min="1" step="0.5" placeholder="Offer RM" required>
+        <button class="btn ghost sm">💰 Make offer</button></form>
+    {% endif %}
+    {% if l.type != 'exchange' %}
+      <form method="post" action="{{ url_for('buy_now', lid=l.id) }}" onsubmit="return confirm('Make a deal now?')">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <button class="btn sm">{{ 'Claim free' if l.type == 'free' else 'Buy now ' ~ (l.price|rm) }}</button></form>
+    {% endif %}
+    {% if l.allow_swap or l.type == 'exchange' %}<a class="btn ghost sm" href="{{ url_for('listing', lid=l.id) }}#swap">🔄 Propose swap</a>{% endif %}
+  </div>
+  {% endif %}
+
+  <form method="post" class="send">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input name="body" placeholder="Type a message…" autocomplete="off" autofocus maxlength="1000">
+    <button class="btn">Send</button>
+  </form>
+  <p class="safe">🛡️ Suggested meet-up: <b>{{ l.location }}</b> — meet in daylight and inspect the item first.</p>
+</div>
+{% endblock %}

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}My List{% endblock %}
+{% block content %}
+<h1>My List</h1>
+
+<h2>🤝 Deals I'm buying <small>private — hidden from the marketplace</small></h2>
+{% if deals %}
+<div class="dealcards">
+  {% for d in deals %}
+  <div class="dealcard">
+    <h3><a href="{{ url_for('listing', lid=d.id) }}">{{ d.title }}</a></h3>
+    <div class="muted">from <b>{{ d.seller_name }}</b> · {{ d.seller_college }}</div>
+    <p>{% if d.deal_kind == 'swap' %}🔄 Swap for your “{{ d.swap_title }}”{% if d.deal_price %} + {{ d.deal_price|rm }} top-up{% endif %}
+       {% else %}💰 Agreed: <b>{{ d.deal_price|rm }}</b>{% endif %}<br>📍 Meet at <b>{{ d.location }}</b></p>
+    <div class="row nf">
+      <a class="btn sm" href="{{ url_for('chat', lid=d.id, other=d.seller_id) }}">💬 Chat</a>
+      <form method="post" action="{{ url_for('cancel_deal_route', lid=d.id) }}" class="row nf" onsubmit="return confirm('Cancel this deal? The item goes back on the marketplace.')">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <input name="reason" placeholder="Reason (optional)" style="width:150px">
+        <button class="btn danger sm">Changed my mind</button></form>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}<p class="empty">No deals yet. Buy now, make an offer or propose a swap on any item.</p>{% endif %}
+
+<h2>🏷️ My listings</h2>
+{% if selling %}
+<table class="tbl">
+  <tr><th>Item</th><th>Price</th><th>Status</th><th>Offers</th><th>Actions</th></tr>
+  {% for i in selling %}
+  <tr>
+    <td><a href="{{ url_for('listing', lid=i.id) }}">{{ i.title }}</a>{% if i.is_bundle %} 📦{% endif %}{% if i.allow_swap or i.type=='exchange' %} 🔄{% endif %}</td>
+    <td>{{ 'Free' if i.type=='free' else ('Swap' if i.type=='exchange' else i.price|rm) }}</td>
+    <td>
+      <span class="badge {{ i.status|lower }}">{{ i.status }}</span>
+      {% if i.status == 'Deal' %}<br><small class="muted">with {{ i.buyer_name }}{% if i.deal_kind == 'swap' %} · swap{% else %} · {{ i.deal_price|rm }}{% endif %}</small>{% endif %}
+    </td>
+    <td>{% if i.active_offers %}<a href="{{ url_for('listing', lid=i.id) }}"><b>{{ i.active_offers }}</b> open</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+    <td class="row nf">
+      {% if i.status != 'Deal' %}
+        <a class="btn sm ghost" href="{{ url_for('edit_listing', lid=i.id) }}">✏️ Edit</a>
+        <form method="post" action="{{ url_for('delete_listing', lid=i.id) }}" onsubmit="return confirm('Delete this listing?')">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn danger sm">Delete</button></form>
+      {% else %}
+        <a class="btn sm" href="{{ url_for('chat', lid=i.id, other=i.buyer_id) }}">💬 Chat</a>
+        <form method="post" action="{{ url_for('cancel_deal_route', lid=i.id) }}" onsubmit="return confirm('Cancel the deal and relist this item?')">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="reason" value="Seller cancelled the deal">
+          <button class="btn danger sm">Cancel deal</button></form>
+      {% endif %}
+    </td>
+  </tr>{% endfor %}
+</table>
+{% else %}<p class="empty">You haven't listed anything yet. <a href="{{ url_for('sell') }}">Sell your first item</a>.</p>{% endif %}
+
+<h2>📨 My offers &amp; swap proposals</h2>
+{% if offers %}
+<table class="tbl">
+  <tr><th>Item</th><th>Type</th><th>My offer</th><th>Status</th><th></th></tr>
+  {% for o in offers %}
+  <tr>
+    <td><a href="{{ url_for('listing', lid=o.listing_id) }}">{{ o.title }}</a><br><small class="muted">by {{ o.seller_name }}</small></td>
+    <td>{{ '🔄 Swap' if o.kind == 'swap' else '💰 Price' }}</td>
+    <td>{% if o.kind == 'swap' %}“{{ o.swap_title }}”{% if o.amount %} + {{ o.amount|rm }}{% endif %}{% else %}{{ o.amount|rm }} <small class="muted">(listed {{ o.list_price|rm }})</small>{% endif %}
+      {% if o.status == 'countered' %}<br><b>Special price: {{ o.counter_amount|rm }}</b>{% endif %}</td>
+    <td><span class="pill {{ o.status }}">{{ 'special price' if o.status == 'countered' else o.status }}</span>
+      {% if o.status == 'rejected' and o.reason %}<br><small class="muted">Reason: {{ o.reason }}</small>{% endif %}</td>
+    <td><a class="btn sm ghost" href="{{ url_for('chat', lid=o.listing_id, other=o.seller_id) }}">Open chat</a></td>
+  </tr>{% endfor %}
+</table>
+{% else %}<p class="empty">No open offers.</p>{% endif %}
+
+<h2>♥ Saved items</h2>
+{% if favs %}<div class="grid">{% for i in favs %}{% include "_card.html" %}{% endfor %}</div>
+{% else %}<p class="empty">Nothing saved yet.</p>{% endif %}
+{% endblock %}

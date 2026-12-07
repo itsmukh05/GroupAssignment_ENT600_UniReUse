@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{ csrf_token() }}">
+<title>{% block title %}UniReUse{% endblock %} · UniReUse</title>
+<link rel="icon" href="{{ url_for('static', filename='logo.svg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body data-auth="{{ 1 if g.user and g.user.verified else 0 }}">
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="logo" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='logo.svg') }}" alt="UniReUse logo"><span>Uni<b>Re</b>Use</span></a>
+    <form class="search" action="{{ url_for('index') }}">
+      <input name="q" placeholder="Search fans, textbooks, lab coats…" value="{{ request.args.get('q','') }}">
+      <button>Search</button>
+    </form>
+    <nav>
+      {% if g.user and g.user.verified %}
+        <a class="bell" href="{{ url_for('inbox') }}">💬 Chat<span class="badge-n" id="bell-badge"></span></a>
+        <a href="{{ url_for('my_list') }}">My List</a>
+        {% if g.user.is_admin %}<a href="{{ url_for('admin') }}">Admin</a>{% endif %}
+        <a class="btn sm" href="{{ url_for('sell') }}">+ Sell</a>
+        <a href="{{ url_for('logout') }}" title="{{ g.user.email }}">Logout</a>
+      {% else %}
+        <a href="{{ url_for('login') }}">Log in</a>
+        <a class="btn sm" href="{{ url_for('register') }}">Sign up</a>
+      {% endif %}
+    </nav>
+  </div>
+</header>
+<div id="toasts"></div>
+<main class="wrap">
+  {% for cat, msg in get_flashed_messages(with_categories=true) %}
+    <div class="flash {{ cat }}">{{ msg }}</div>
+  {% endfor %}
+  {% block content %}{% endblock %}
+</main>
+<footer class="foot">UniReUse · campus-only second-hand marketplace · ENT600 prototype</footer>
+
+<button id="ai-fab" title="Ask the UniReUse assistant" aria-label="Open assistant">🤖</button>
+<div id="ai-panel" role="dialog" aria-label="UniReUse assistant">
+  <div class="ai-head"><span>🤖 UniReUse Assistant</span><button id="ai-close" aria-label="Close">✕</button></div>
+  <div id="ai-log"></div>
+  <form id="ai-form" class="ai-form"><input id="ai-input" placeholder="Ask how anything works…" autocomplete="off"><button class="btn sm">Send</button></form>
+</div>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

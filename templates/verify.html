@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Verify email{% endblock %}
+{% block content %}
+<div class="formbox">
+  <h1>Verify your email</h1>
+  <p class="muted">Enter the 6-digit code sent to <b>{{ g.user.email }}</b>. It expires in 10 minutes.</p>
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>Code <input name="code" required maxlength="6" inputmode="numeric" pattern="[0-9]{6}" autofocus style="font-size:1.6rem;letter-spacing:.5rem;text-align:center"></label>
+    <button class="btn full">Verify</button>
+  </form>
+  <div class="row nf" style="margin-top:14px">
+    <form method="post" action="{{ url_for('verify_resend') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn ghost sm">📧 Resend code</button></form>
+    <form method="post" action="{{ url_for('verify_restart') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn ghost sm">Use a different email</button></form>
+  </div>
+  <p class="muted" style="font-size:.85rem">Not in your Inbox? Check <b>Spam / Junk</b>. University mail can take a few minutes.</p>
+  {% if not smtp %}<p class="demo">⚠️ Email sending isn't configured on this server, so codes are shown on screen (demo mode). Set up SMTP in <code>.env</code> — see README.</p>{% endif %}
+</div>
+{% endblock %}
