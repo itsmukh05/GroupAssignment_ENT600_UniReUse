@@ -1,13 +1,43 @@
 # UniReUse v2 – campus second-hand marketplace (Python / Flask)
 
-## Run
+100% Python (Flask + SQLite). The website runs on **your own computer** and opens in any browser. No Node, no database server.
+
+## Quick start (anyone can do this)
+1. Install **Python 3.9+** from https://www.python.org/downloads/ (Windows: tick **"Add python.exe to PATH"**).
+2. Unzip this folder, then start it:
+
+| Your computer | Start it |
+|---------------|----------|
+| **Windows** | double-click **`run.bat`** |
+| **Mac** | double-click **`run.command`** (first time: right-click → Open) |
+| **Linux** | `./run.sh` |
+| Any (manual) | `pip install -r requirements.txt` then `python run.py` |
+
+The first run sets itself up (about a minute, needs internet) and opens **http://127.0.0.1:5000** in your browser.
+Press **Ctrl+C** in the window to stop. Demo data is created automatically.
+
+> Each computer has its **own separate data** (its own `unireuse.db`). That's perfect for demos and marking.
+> To let *several people use the same marketplace*, share one computer (below) or put it online.
+
+## Let friends / classmates use YOUR copy (same Wi-Fi)
 ```bash
-pip install -r requirements.txt
-cp .env.example .env      # then fill in the email settings (see below)
-python app.py             # http://127.0.0.1:5000
+python run.py --lan          # Windows: run.bat --lan      Mac/Linux: ./run.sh --lan
 ```
-`unireuse.db` (SQLite) and demo data are created automatically. An old v1 database upgrades in place;
-delete `unireuse.db` to reset.
+It prints an address like `http://192.168.1.23:5000`. Anyone on the same Wi-Fi opens that in their phone or laptop browser.
+If they can't connect, allow Python through your firewall (Windows will ask the first time: choose *Private networks*).
+Use `--port 8080` if 5000 is busy. Only use `--lan` on networks you trust; the demo accounts are public.
+
+## Put it online (so anyone, anywhere can use it)
+It's a standard Flask app (`app:app`), so any Python host works. Easiest free option: **PythonAnywhere**
+1. Upload the folder, create a *Flask* web app pointing to `app.py` (WSGI object `app`).
+2. In *Files*, copy `.env.example` → `.env` and set `SECRET_KEY` and your SMTP details.
+3. Reload. For Render/Railway use start command `waitress-serve --port=$PORT app:app`.
+Note: free hosts may reset local files; for a real launch move the database to a persistent disk or PostgreSQL.
+
+## Run notes
+`unireuse.db` (SQLite) is created on first run. An old v1 database upgrades in place; delete `unireuse.db` to reset.
+`cp .env.example .env` (Windows: copy it in File Explorer) to set up email, see below. Not needed just to try the app.
+`python test_email.py you@gmail.com` checks your email settings.
 
 ## Fixing "I don't receive the verification code"
 The old version only *displayed* the code – it never sent email. v2 sends a real email over SMTP.

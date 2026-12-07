@@ -64,7 +64,32 @@ LOCATIONS = ["Kolej Perdana", "Kolej Seroja", "Kolej Mawar", "Kolej Cempaka",
 TYPES = {"sell": "For sale", "exchange": "Swap only", "free": "Free"}
 
 app = Flask(__name__)
-app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-change-me")
+
+
+def get_secret_key():
+    """Use SECRET_KEY from .env if set; otherwise create a random one once and keep it,
+    so every computer running UniReUse gets its own key and logins survive restarts."""
+    key = os.environ.get("SECRET_KEY")
+    if key and key != "change-me-to-a-long-random-string":
+        return key
+    path = os.path.join(BASE, ".secret_key")
+    try:
+        with open(path, encoding="utf-8") as f:
+            saved = f.read().strip()
+        if saved:
+            return saved
+    except OSError:
+        pass
+    key = secrets.token_hex(32)
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(key)
+    except OSError:
+        pass  # read-only folder: key lasts for this run only
+    return key
+
+
+app.config["SECRET_KEY"] = get_secret_key()
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 ALLOWED_EXT = {"png", "jpg", "jpeg", "webp", "gif"}
 
@@ -1116,4 +1141,7 @@ def e400(e):
 init_db()
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    # Prefer:  python run.py   (nicer launcher). Debug is OFF unless you ask for it,
+    # because Flask's debugger lets anyone who can reach the page run code.
+    app.run(host="127.0.0.1", port=int(os.environ.get("PORT", "5000")),
+            debug=os.environ.get("FLASK_DEBUG") == "1")

@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+unireuse.db
+.env
+.secret_key
+static/uploads/*
+!static/uploads/.gitkeep
