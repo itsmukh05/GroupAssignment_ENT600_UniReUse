@@ -1,4 +1,8 @@
 <!doctype html>
+{# ============================================================
+   PAGE FRAME: top bar, menu, assistant button.  Edit the header here.
+   Colours/fonts live in static/style.css; theme logic in static/theme.js.
+   ============================================================ #}
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -6,28 +10,75 @@
 <meta name="csrf" content="{{ csrf_token() }}">
 <title>{% block title %}UniReUse{% endblock %} · UniReUse</title>
 <link rel="icon" href="{{ url_for('static', filename='logo.svg') }}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@1,700;1,800;1,900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<script>
+  window.UR_THEME = {{ user_theme|tojson }};          /* the signed-in user's saved theme (null = none) */
+  window.UR_PRESETS = {{ THEME_PRESETS|tojson }};
+  window.UR_DEFAULT = {{ DEFAULT_THEME|tojson }};
+</script>
+<script src="{{ url_for('static', filename='theme.js') }}"></script>
 </head>
-<body data-auth="{{ 1 if g.user and g.user.verified else 0 }}">
+{% set auth_page = request.endpoint in ['login', 'register', 'verify'] %}
+<body data-auth="{{ 1 if g.user and g.user.verified else 0 }}" class="{{ 'authpage' if auth_page }}">
 <header class="nav">
-  <div class="wrap nav-in">
-    <a class="logo" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='logo.svg') }}" alt="UniReUse logo"><span>Uni<b>Re</b>Use</span></a>
-    <form class="search" action="{{ url_for('index') }}">
-      <input name="q" placeholder="Search fans, textbooks, lab coats…" value="{{ request.args.get('q','') }}">
-      <button>Search</button>
-    </form>
-    <nav>
-      {% if g.user and g.user.verified %}
-        <a class="bell" href="{{ url_for('inbox') }}">💬 Chat<span class="badge-n" id="bell-badge"></span></a>
-        <a href="{{ url_for('my_list') }}">My List</a>
-        {% if g.user.is_admin %}<a href="{{ url_for('admin') }}">Admin</a>{% endif %}
-        <a class="btn sm" href="{{ url_for('sell') }}">+ Sell</a>
-        <a href="{{ url_for('logout') }}" title="{{ g.user.email }}">Logout</a>
-      {% else %}
-        <a href="{{ url_for('login') }}">Log in</a>
-        <a class="btn sm" href="{{ url_for('register') }}">Sign up</a>
-      {% endif %}
+  <div class="wrap wide nav-in">
+    <a class="logo" href="{{ url_for('index') }}" aria-label="UniReUse home">
+      {% include "_logo.html" %}<span class="wordmark">Uni<em>Re</em>Use</span>
+    </a>
+
+    <nav class="links" aria-label="Main">
+      <a href="{{ url_for('index') }}" class="{{ 'on' if request.endpoint == 'index' and not request.args }}">Home</a>
+      <a href="{{ url_for('index', sort='new') }}#catalog" class="{{ 'on' if request.endpoint == 'index' and request.args.get('sort') and not request.args.get('type') }}">Browse</a>
+      <a href="{{ url_for('index', swap=1) }}#catalog" class="{{ 'on' if request.args.get('swap') }}">Swap</a>
+      <a href="{{ url_for('index', type='free') }}#catalog" class="{{ 'on' if request.args.get('type') == 'free' }}">Free</a>
+      <a href="{{ url_for('index', bundle=1) }}#catalog" class="{{ 'on' if request.args.get('bundle') }}">Move-Out</a>
     </nav>
+
+    {# search is hidden on login / sign-up / verify pages #}
+    {% if not auth_page %}
+    <form class="search pill" action="{{ url_for('index') }}#catalog" role="search">
+      <input name="q" placeholder="Search" aria-label="Search items" value="{{ request.args.get('q', '') }}">
+      <button aria-label="Search"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></button>
+    </form>
+    {% endif %}
+
+    <div class="right">
+      {% if g.user and g.user.verified %}
+        <a class="chatlink" href="{{ url_for('inbox') }}" title="Messages">💬 <span class="hide-s">Chat</span><span class="badge-n" id="bell-badge"></span></a>
+        <a class="cartpill" href="{{ url_for('my_list') }}">My List <span class="count">{{ mylist_count }}</span></a>
+      {% elif g.user %}
+        <a class="btn sm accent" href="{{ url_for('verify') }}">Verify email</a>
+      {% else %}
+        {# login bar in the header #}
+        <form class="hlogin" method="post" action="{{ url_for('login') if auth_page else url_for('login', next=request.path) }}">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <input type="email" name="email" placeholder="University email" autocomplete="username" required aria-label="Email">
+          <input type="password" name="password" placeholder="Password" autocomplete="current-password" required aria-label="Password">
+          <button class="btn sm accent">Log in</button>
+        </form>
+        <a class="loginlink" href="{{ url_for('login') }}">Log in</a>
+        <a class="btn sm ghost-light" href="{{ url_for('register') }}">Sign up</a>
+      {% endif %}
+
+      <details class="menu">
+        <summary aria-label="Menu"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="menu-pop">
+          {% if g.user and g.user.verified %}
+            <div class="menu-who">Hi, {{ g.user.name.split(' ')[0] }} 👋<small>{{ g.user.email }}</small></div>
+            <a href="{{ url_for('sell') }}">➕ Sell an item</a>
+            <a href="{{ url_for('sell', bundle=1) }}">📦 Move-Out Bundle</a>
+            <a href="{{ url_for('my_list') }}">🧾 My List &amp; deals</a>
+            <a href="{{ url_for('inbox') }}">💬 Messages</a>
+            {% if g.user.is_admin %}<a href="{{ url_for('admin') }}">🛠️ Admin</a><a href="{{ url_for('admin_email') }}">✉️ Email setup</a>{% endif %}
+          {% endif %}
+          <a href="{{ url_for('settings') }}">🎨 Settings &amp; colours</a>
+          {% if g.user %}<a href="{{ url_for('logout') }}">↩ Log out</a>{% endif %}
+        </div>
+      </details>
+    </div>
   </div>
 </header>
 <div id="toasts"></div>
@@ -43,7 +94,7 @@
 <div id="ai-panel" role="dialog" aria-label="UniReUse assistant">
   <div class="ai-head"><span>🤖 UniReUse Assistant</span><button id="ai-close" aria-label="Close">✕</button></div>
   <div id="ai-log"></div>
-  <form id="ai-form" class="ai-form"><input id="ai-input" placeholder="Ask how anything works…" autocomplete="off"><button class="btn sm">Send</button></form>
+  <form id="ai-form" class="ai-form"><input id="ai-input" placeholder="Ask how anything works…" autocomplete="off"><button class="btn sm accent">Send</button></form>
 </div>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>

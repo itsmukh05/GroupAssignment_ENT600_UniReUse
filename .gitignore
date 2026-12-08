@@ -5,3 +5,5 @@ unireuse.db
 .secret_key
 static/uploads/*
 !static/uploads/.gitkeep
+chat_media/*
+!chat_media/.gitkeep

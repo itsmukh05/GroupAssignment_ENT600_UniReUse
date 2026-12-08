@@ -1,56 +1,84 @@
 {% extends "base.html" %}
 {% block content %}
+{# ============ HERO + FEATURED PANEL (home page only) ============ #}
 {% if not filtered %}
 <section class="hero">
-  <h1>Buy, swap &amp; give away with students on your campus.</h1>
-  <p>Verified university emails only · meet at campus points · graduating? List everything in one Move-Out Bundle.</p>
-  <a class="btn" href="{{ url_for('sell') }}">Sell something</a>
-  <a class="btn ghost" href="{{ url_for('sell', bundle=1) }}">📦 Move-Out Bundle</a>
-  <div class="pills"><span>✔ Verified students</span><span>💰 Offers &amp; special prices</span><span>🔄 Swaps</span><span>♻️ Reuse more</span></div>
+  <div class="hero-text">
+    <span class="kicker">♻️ Campus-only marketplace</span>
+    <h1 class="display">Buy, sell, swap &amp; give away <em>with students on your campus.</em></h1>
+    <p>Verified university emails only · meet at campus points · graduating? List everything in one Move-Out Bundle.</p>
+    <div class="cta">
+      <a class="btn accent" href="{{ url_for('sell') }}">Sell something</a>
+      <a class="btn ghost" href="{{ url_for('index', swap=1) }}#catalog">🔄 Browse swaps</a>
+      <a class="btn ghost" href="{{ url_for('sell', bundle=1) }}">📦 Move-Out Bundle</a>
+    </div>
+    <div class="pills"><span>✔ Verified students</span><span>💰 Offers &amp; special prices</span><span>📅 Safe meet-ups</span><span>♻️ Reuse more</span></div>
+  </div>
+
+  {% if featured %}
+  <aside class="feature">
+    {% if save_pct %}<span class="sale-badge"><i>Save</i><b>{{ save_pct }}%</b></span>{% endif %}
+    <a class="feat-card" href="{{ url_for('listing', lid=featured.id) }}">
+      <div class="feat-img">
+        {% if featured.image %}<img src="{{ url_for('static', filename='uploads/' ~ featured.image) }}" alt="">
+        {% else %}<span class="emoji big">{{ CATEGORIES.get(featured.category, '📦') }}</span>{% endif %}
+      </div>
+      <div class="feat-body">
+        <h3 class="display">{{ featured.title }}</h3>
+        <p class="muted small">{{ (featured.description or '')[:90] }}</p>
+        <div class="feat-row">
+          <div class="prices">
+            {% if featured.separate_total and featured.separate_total > featured.price %}<s>{{ featured.separate_total|rm }}</s>{% endif %}
+            <b>{% if featured.type == 'free' %}Free{% elif featured.type == 'exchange' %}Swap{% else %}{{ featured.price|rm }}{% endif %}</b>
+          </div>
+          <div class="chips">{% for n in featured_items %}<span class="chip" title="{{ n }}">{{ n[:12] }}</span>{% endfor %}</div>
+        </div>
+        <span class="btn accent">{{ 'View bundle' if featured.is_bundle else 'View item' }}</span>
+      </div>
+    </a>
+  </aside>
+  {% endif %}
 </section>
-<div class="cats">
-  {% for name, ic in CATEGORIES.items() %}
-    <a class="cat" href="{{ url_for('index', category=name) }}"><span>{{ ic }}</span>{{ name }}</a>
-  {% endfor %}
-</div>
-{% if moving %}
-<h2>⏳ Moving out soon <small>grab them before they leave campus</small></h2>
-<div class="grid">{% for i in moving %}{% include "_card.html" %}{% endfor %}</div>
-{% endif %}
 {% endif %}
 
-<div class="layout">
+{# ============ FILTERS + RESULTS ============ #}
+<div class="layout" id="catalog">
   <aside class="filters">
-    <form method="get">
+    <div class="f-title">Filters
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></div>
+    <h3 class="shopby display">Shop By</h3>
+    <form method="get" action="{{ url_for('index') }}#catalog" class="fform">
       <input type="hidden" name="q" value="{{ q }}">
-      <label>Category
-        <select name="category"><option value="">All</option>
-        {% for c in CATEGORIES %}<option {{ 'selected' if c==cat }}>{{ c }}</option>{% endfor %}</select></label>
-      <label>Campus location
-        <select name="location"><option value="">Anywhere on campus</option>
-        {% for c in LOCATIONS %}<option {{ 'selected' if c==loc }}>{{ c }}</option>{% endfor %}</select></label>
-      <label>Listing type
-        <select name="type"><option value="">All</option>
-        {% for k,v in TYPES.items() %}<option value="{{ k }}" {{ 'selected' if k==typ }}>{{ v }}</option>{% endfor %}</select></label>
-      <label>Condition
-        <select name="condition"><option value="">Any</option>
-        {% for c in CONDITIONS %}<option {{ 'selected' if c==cond }}>{{ c }}</option>{% endfor %}</select></label>
-      <label>Price (RM)
-        <div class="row"><input type="number" name="min" placeholder="Min" value="{{ pmin if pmin is not none }}">
-        <input type="number" name="max" placeholder="Max" value="{{ pmax if pmax is not none }}"></div></label>
-      <label>Sort by
-        <select name="sort">
-          <option value="new" {{ 'selected' if sort=='new' }}>Newest</option>
-          <option value="low" {{ 'selected' if sort=='low' }}>Price: low → high</option>
-          <option value="high" {{ 'selected' if sort=='high' }}>Price: high → low</option>
-          <option value="pop" {{ 'selected' if sort=='pop' }}>Most viewed</option></select></label>
-      <label class="chk"><input type="checkbox" name="swap" value="1" {{ 'checked' if swap }}> 🔄 Swap-friendly only</label>
-      <button class="btn full">Apply filters</button>
-      <a class="clear" href="{{ url_for('index') }}">Clear all</a>
+      <details class="fg" {{ 'open' if cat }}><summary><i class="dot"></i><span>Category</span><b class="chev">⌄</b></summary>
+        <div class="fg-body"><select name="category"><option value="">All categories</option>
+          {% for c in CATEGORIES %}<option {{ 'selected' if c == cat }}>{{ c }}</option>{% endfor %}</select></div></details>
+      <details class="fg" {{ 'open' if loc }}><summary><i class="dot"></i><span>Campus spot</span><b class="chev">⌄</b></summary>
+        <div class="fg-body"><select name="location"><option value="">Anywhere on campus</option>
+          {% for c in LOCATIONS %}<option {{ 'selected' if c == loc }}>{{ c }}</option>{% endfor %}</select></div></details>
+      <details class="fg" {{ 'open' if typ or swap or bundle }}><summary><i class="dot"></i><span>Type</span><b class="chev">⌄</b></summary>
+        <div class="fg-body"><select name="type"><option value="">All</option>
+          {% for k, v in TYPES.items() %}<option value="{{ k }}" {{ 'selected' if k == typ }}>{{ v }}</option>{% endfor %}</select>
+          <label class="chk"><input type="checkbox" name="swap" value="1" {{ 'checked' if swap }}> 🔄 Swap-friendly only</label>
+          <label class="chk"><input type="checkbox" name="bundle" value="1" {{ 'checked' if bundle }}> 📦 Move-Out Bundles only</label></div></details>
+      <details class="fg" {{ 'open' if cond }}><summary><i class="dot"></i><span>Condition</span><b class="chev">⌄</b></summary>
+        <div class="fg-body"><select name="condition"><option value="">Any</option>
+          {% for c in CONDITIONS %}<option {{ 'selected' if c == cond }}>{{ c }}</option>{% endfor %}</select></div></details>
+      <details class="fg" {{ 'open' if pmin is not none or pmax is not none }}><summary><i class="dot"></i><span>Price</span><b class="chev">⌄</b></summary>
+        <div class="fg-body"><div class="row"><input type="number" name="min" placeholder="Min RM" value="{{ pmin if pmin is not none }}">
+          <input type="number" name="max" placeholder="Max RM" value="{{ pmax if pmax is not none }}"></div></div></details>
+      <details class="fg" {{ 'open' if sort != 'new' }}><summary><i class="dot"></i><span>Sort</span><b class="chev">⌄</b></summary>
+        <div class="fg-body"><select name="sort">
+          <option value="new" {{ 'selected' if sort == 'new' }}>Newest</option>
+          <option value="low" {{ 'selected' if sort == 'low' }}>Price: low → high</option>
+          <option value="high" {{ 'selected' if sort == 'high' }}>Price: high → low</option>
+          <option value="pop" {{ 'selected' if sort == 'pop' }}>Most viewed</option></select></div></details>
+      <button class="btn accent full">Apply filters</button>
+      <a class="clear" href="{{ url_for('index') }}#catalog">Clear all</a>
     </form>
   </aside>
+
   <section>
-    <h2>{{ 'Results' if filtered else 'Fresh on campus' }} <small>{{ items|length }} item{{ '' if items|length==1 else 's' }}</small></h2>
+    <h2 class="display">{{ 'Results' if filtered else 'Fresh on campus' }} <small>{{ items|length }} item{{ '' if items|length == 1 else 's' }}</small></h2>
     {% if items %}
     <div class="grid">{% for i in items %}{% include "_card.html" %}{% endfor %}</div>
     {% else %}<p class="empty">No items match. Try clearing filters.</p>{% endif %}

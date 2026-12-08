@@ -5,7 +5,17 @@
   {% elif m.kind == 'system' %}
     <div class="sysmsg">{{ m.body }}</div>
   {% else %}
-    <div class="msg {{ 'me' if m.sender_id == g.user.id else 'them' }}">{{ m.body }}<small>{{ m.created[11:16] }}</small></div>
+    <div class="msg {{ 'me' if m.sender_id == g.user.id else 'them' }}">
+      {% if m.media %}
+        {% if m.media_type == 'image' %}
+          <a href="{{ url_for('chat_media', mid=m.id) }}" target="_blank" rel="noopener"><img class="mimg" loading="lazy" src="{{ url_for('chat_media', mid=m.id) }}" alt="Photo sent in chat"></a>
+        {% else %}
+          <video class="mvid" controls preload="metadata" playsinline src="{{ url_for('chat_media', mid=m.id) }}"></video>
+        {% endif %}
+      {% endif %}
+      {% if m.body and not (m.media and m.body in ['📷 Photo', '🎬 Video']) %}<div>{{ m.body }}</div>{% endif %}
+      <small>{{ m.created[11:16] }}</small>
+    </div>
   {% endif %}
 {% else %}
   <p class="empty">Say hi and agree on a time and campus meet-up point 👋</p>

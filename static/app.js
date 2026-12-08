@@ -29,23 +29,44 @@
   }
   if (loggedIn) { pollNotify(); setInterval(pollNotify, 5000); }
 
-  /* ---------- live chat feed ---------- */
+  /* ---------- live chat feed (messages + progress panel refresh) ---------- */
   const msgs = document.getElementById('msgs');
+  const dpanel = document.getElementById('dealpanel');
   if (msgs && msgs.dataset.feed) {
     msgs.scrollTop = msgs.scrollHeight;
     let sig = msgs.dataset.sig;
     setInterval(async () => {
       try {
         const d = await (await fetch(msgs.dataset.feed)).json();
-        const typing = msgs.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
-        if (d.sig !== sig && !typing) {
+        const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)
+                       && (msgs.contains(document.activeElement) || (dpanel && dpanel.contains(document.activeElement)));
+        const picking = dpanel && dpanel.querySelector('details[open]');   /* don't close a form the user is filling in */
+        if (d.sig !== sig && !typing && !picking) {
           const nearBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
           msgs.innerHTML = d.html; sig = d.sig;
+          if (dpanel && d.panel !== undefined) dpanel.innerHTML = d.panel;
           if (nearBottom) msgs.scrollTop = msgs.scrollHeight;
         }
       } catch (e) { /* ignore */ }
     }, 3000);
   }
+
+  /* ---------- photo / video attach: preview + size check ---------- */
+  const mediaInput = document.getElementById('mediaInput'), preview = document.getElementById('attachPreview'), sendform = document.getElementById('sendform');
+  if (mediaInput && preview && sendform) {
+    const clear = () => { mediaInput.value = ''; preview.hidden = true; preview.innerHTML = ''; };
+    mediaInput.addEventListener('change', () => {
+      const f = mediaInput.files[0]; if (!f) return clear();
+      const isVid = f.type.startsWith('video/'), max = (isVid ? +sendform.dataset.maxVideo : +sendform.dataset.maxImage) * 1048576;
+      if (f.size > max) { alert('That file is too big. Limit: ' + (isVid ? sendform.dataset.maxVideo : sendform.dataset.maxImage) + ' MB.'); return clear(); }
+      const url = URL.createObjectURL(f);
+      preview.innerHTML = (isVid ? '<video muted src="' + url + '"></video>' : '<img src="' + url + '" alt="">') + '<span>' + esc(f.name) + '</span><button type="button" aria-label="Remove">✕</button>';
+      preview.hidden = false; preview.querySelector('button').onclick = clear;
+    });
+  }
+
+  /* close the hamburger menu when clicking elsewhere */
+  document.addEventListener('click', e => { const m = document.querySelector('details.menu[open]'); if (m && !m.contains(e.target)) m.removeAttribute('open'); });
 
   /* ---------- AI assistant ---------- */
   const fab = document.getElementById('ai-fab'), panel = document.getElementById('ai-panel');

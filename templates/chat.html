@@ -7,6 +7,9 @@
       <span class="badge {{ l.status|lower }}">{{ l.status }}</span></div>
     <span>with <b>{{ o.name }}</b> <span class="vbadge">✔ Verified</span></span>
   </div>
+
+  <div id="dealpanel">{% include "_deal_panel.html" %}</div>
+
   <div class="msgs" id="msgs" data-feed="{{ url_for('chat_feed', lid=l.id, other=o.id) }}" data-sig="{{ sig }}">
     {% include "_chat_msgs.html" %}
   </div>
@@ -23,17 +26,21 @@
     {% if l.type != 'exchange' %}
       <form method="post" action="{{ url_for('buy_now', lid=l.id) }}" onsubmit="return confirm('Make a deal now?')">
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-        <button class="btn sm">{{ 'Claim free' if l.type == 'free' else 'Buy now ' ~ (l.price|rm) }}</button></form>
+        <button class="btn accent sm">{{ 'Claim free' if l.type == 'free' else 'Buy now ' ~ (l.price|rm) }}</button></form>
     {% endif %}
     {% if l.allow_swap or l.type == 'exchange' %}<a class="btn ghost sm" href="{{ url_for('listing', lid=l.id) }}#swap">🔄 Propose swap</a>{% endif %}
   </div>
   {% endif %}
 
-  <form method="post" class="send">
+  <div class="attach-preview" id="attachPreview" hidden></div>
+  <form method="post" class="send" enctype="multipart/form-data" id="sendform"
+        data-max-image="{{ MAX_IMAGE_MB }}" data-max-video="{{ MAX_VIDEO_MB }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-    <input name="body" placeholder="Type a message…" autocomplete="off" autofocus maxlength="1000">
-    <button class="btn">Send</button>
+    <label class="attach" title="Send a photo or video ({{ MAX_IMAGE_MB }} MB photo / {{ MAX_VIDEO_MB }} MB video)">📎
+      <input type="file" name="media" id="mediaInput" accept="image/*,video/*" hidden></label>
+    <input name="body" id="bodyInput" placeholder="Type a message…" autocomplete="off" autofocus maxlength="1000">
+    <button class="btn accent">Send</button>
   </form>
-  <p class="safe">🛡️ Suggested meet-up: <b>{{ l.location }}</b> — meet in daylight and inspect the item first.</p>
+  <p class="safe">🛡️ Suggested meet-up: <b>{{ l.location }}</b> - meet in daylight and inspect the item first.</p>
 </div>
 {% endblock %}

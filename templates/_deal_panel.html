@@ -1,0 +1,124 @@
+{# ITEM PROGRESS PANEL - shown at the top of a chat once an offer exists, until the deal is completed.
+   Needs: prog, l, is_seller, back (all supplied by chat_ctx).  Wording/steps: deals.py  ·  Look: style.css (.dealpanel) #}
+{% from "_progress.html" import stepper %}
+
+{% macro meet_form(d, back, button) %}
+<form method="post" action="{{ url_for('deal_meet', did=d.id) }}" class="meetform">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ back }}">
+  <label>Date <input type="date" name="date" min="{{ today_iso() }}" required></label>
+  <div class="timegrid">
+    <label>Hour <select name="hour">{% for h in HOURS %}<option value="{{ h }}" {{ 'selected' if h == 3 }}>{{ h }}</option>{% endfor %}</select></label>
+    <label>Minutes <select name="minute">{% for m in MINUTES %}<option value="{{ m }}">{{ '%02d' % m }}</option>{% endfor %}</select></label>
+    <label>AM / PM <select name="ampm"><option>AM</option><option selected>PM</option></select></label>
+  </div>
+  <label>Meet-up place
+    <select name="place">{% for p in LOCATIONS %}<option {{ 'selected' if p == (d.meet_place or d.location) }}>{{ p }}</option>{% endfor %}</select></label>
+  <label>Exact spot / note <input name="note" maxlength="200" placeholder="e.g. lobby next to the guard house" value="{{ d.meet_note or '' }}"></label>
+  {% if d.price and d.price > 0 %}
+  <label>Payment
+    <select name="pay">{% for p in PAYMENT_METHODS[:2] %}<option {{ 'selected' if p == d.pay_method }}>{{ p }}</option>{% endfor %}</select></label>
+  {% endif %}
+  <button class="btn accent sm">{{ button }}</button>
+</form>
+{% endmacro %}
+
+{% if prog %}
+{% set me = g.user.id %}
+<section class="dealpanel {{ prog.stage }}">
+  <div class="dp-head"><h3>📊 Item progress</h3><span class="pct">{{ prog.percent }}%</span></div>
+  {{ stepper(prog) }}
+
+  {% if prog.kind == 'offer' %}
+    {% set o = prog.offer %}
+    <p class="dp-line">
+      {% if o.status == 'pending' %}
+        {% if is_seller %}💬 <b>{{ o.buyer_name }}</b> made an {{ 'swap proposal' if o.kind == 'swap' else 'offer' }}. Accept it, set a special price, or reject it with a reason (offer card below).
+        {% else %}⏳ Your {{ 'swap proposal' if o.kind == 'swap' else 'offer' }} is waiting for the seller to answer. You will get a notification.{% endif %}
+      {% else %}
+        {% if is_seller %}💬 You sent a special {{ 'top-up' if o.kind == 'swap' else 'price' }}. Waiting for <b>{{ o.buyer_name }}</b> to accept or decline.
+        {% else %}💬 The seller sent you a special {{ 'top-up' if o.kind == 'swap' else 'price' }} of <b>{{ o.counter_amount|rm }}</b>. Accept or decline it in the offer card below.{% endif %}
+      {% endif %}
+    </p>
+
+  {% else %}
+  {% set d = prog.deal %}
+  {% set other = d.buyer_name if me == d.seller_id else d.seller_name %}
+  <div class="dp-grid">
+
+    <div class="dp-box">
+      <h4>🤝 Agreement</h4>
+      <p><b>{{ d.title }}</b></p>
+      {% if d.kind == 'swap' %}<p>🔄 Swap with <b>{{ d.swap_title }}</b>{% if d.price %} + {{ d.price|rm }} top-up{% endif %}</p>
+      {% else %}<p>💰 {{ d.price|rm if d.price else 'Free' }}</p>{% endif %}
+      <p class="muted">Seller {{ d.seller_name }} · Buyer {{ d.buyer_name }}</p>
+      <p class="muted">💳 {{ d.pay_method or '-' }}</p>
+    </div>
+
+    <div class="dp-box">
+      <h4>📅 Meet-up</h4>
+      {% if d.meet_status in (none, 'none') %}
+        <p class="muted">No time agreed yet. Propose a day and time - {{ other }} will be notified.</p>
+        {% if d.status == 'active' %}{{ meet_form(d, back, 'Propose meet-up') }}{% endif %}
+      {% else %}
+        <p class="meetline">{{ '✅' if (d.meet_status == 'confirmed' or d.status == 'completed') else '🕑' }} <b>{{ d.meet_at|fmt_dt }}</b>
+          {% if d.status == 'active' %}<small class="muted">({{ d.meet_at|rel_time }})</small>{% endif %}</p>
+        <p>📍 {{ d.meet_place }}{% if d.meet_note %} - {{ d.meet_note }}{% endif %}</p>
+        {% if d.status == 'active' %}
+          {% if d.meet_status == 'proposed' %}
+            {% if d.meet_by != me %}
+              <p class="muted">{{ other }} proposed this time.</p>
+              <form method="post" action="{{ url_for('deal_meet_accept', did=d.id) }}" class="inline-f">
+                <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ back }}">
+                <button class="btn ok sm">✔ Accept meet-up</button></form>
+              <details><summary>Suggest another time…</summary>{{ meet_form(d, back, 'Send new proposal') }}</details>
+            {% else %}
+              <p class="muted">⏳ Waiting for {{ other }} to accept.</p>
+              <details><summary>Change my proposal…</summary>{{ meet_form(d, back, 'Update proposal') }}</details>
+            {% endif %}
+          {% elif not d.seller_confirmed_at and not d.buyer_confirmed_at %}
+            <details><summary>Reschedule…</summary>{{ meet_form(d, back, 'Propose new time') }}</details>
+          {% endif %}
+        {% endif %}
+      {% endif %}
+    </div>
+
+    <div class="dp-box">
+      <h4>✔ Verification <small class="muted">both must confirm</small></h4>
+      {% set swap = d.swap_listing_id %}
+      <ul class="vchips">
+        <li class="{{ 'ok' if d.seller_confirmed_at }}">{{ '✔' if d.seller_confirmed_at else '⏳' }} <b>{{ d.seller_name }}</b> (seller)
+          {{ 'confirmed' if d.seller_confirmed_at else 'has not confirmed yet' }}</li>
+        <li class="{{ 'ok' if d.buyer_confirmed_at }}">{{ '✔' if d.buyer_confirmed_at else '⏳' }} <b>{{ d.buyer_name }}</b> (buyer)
+          {{ 'confirmed' if d.buyer_confirmed_at else 'has not confirmed yet' }}</li>
+      </ul>
+      {% set my_done = d.seller_confirmed_at if me == d.seller_id else d.buyer_confirmed_at %}
+      {% if d.status == 'completed' %}
+        <div class="done-banner">🎉 Transaction complete · {{ d.completed_at|fmt_dt }}</div>
+      {% elif d.meet_status != 'confirmed' %}
+        <p class="muted">🔒 The confirm button unlocks once the meet-up is agreed by both of you.</p>
+      {% elif not my_done %}
+        <form method="post" action="{{ url_for('deal_confirm', did=d.id) }}"
+              onsubmit="return confirm('Only confirm after the item has really changed hands. The deal completes when BOTH of you confirm. Continue?')">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ back }}">
+          <button class="btn accent">{% if swap %}✔ We exchanged the items{% elif me == d.seller_id %}✔ I handed over the item{% else %}✔ I received the item{% endif %}</button></form>
+      {% else %}
+        <p class="muted">You confirmed ✔ - waiting for {{ other }} to confirm too.</p>
+        <form method="post" action="{{ url_for('deal_unconfirm', did=d.id) }}">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ back }}">
+          <button class="btn ghost sm">Undo my confirmation</button></form>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if d.status == 'active' %}
+  <details class="cancelbox"><summary>↩ Changed your mind? Cancel this deal…</summary>
+    <form method="post" action="{{ url_for('cancel_deal_route', lid=d.listing_id) }}"
+          onsubmit="return confirm('Cancel this deal and put the item back on the marketplace?')">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ back }}">
+      <input name="reason" placeholder="Reason (the other person will see it)" maxlength="300">
+      <button class="btn danger sm">Cancel deal</button></form>
+  </details>
+  {% endif %}
+  {% endif %}
+</section>
+{% endif %}

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Email setup{% endblock %}
+{% block content %}
+<div class="formbox wide">
+  <h1 class="display">✉️ Email setup</h1>
+  <p class="muted">Students receive their 6-digit verification code from the mailbox you connect here. The site cannot send email on its own - it needs one sender account.</p>
+  <p class="mailstat {{ 'ok' if configured else 'warn' }}">
+    {% if configured %}✅ Connected to <b>{{ cfg.host }}</b> as <b>{{ cfg.user or cfg.sender }}</b> (settings from {{ cfg.source }}). Use “Save &amp; send test” to prove it works.
+    {% else %}⚠️ Not connected yet - verification codes are only shown on screen (demo mode).{% endif %}</p>
+
+  <form method="post" id="emailform">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>Provider
+      <select id="provider">
+        {% for k, p in providers.items() %}<option value="{{ k }}" data-host="{{ p.host }}" data-port="{{ p.port }}" data-mode="{{ p.mode }}" data-help="{{ p.help }}">{{ p.label }}</option>{% endfor %}
+      </select></label>
+    <p class="muted small" id="phelp"></p>
+    <div class="row"><label>SMTP host <input name="host" id="host" value="{{ cfg.host }}" required placeholder="smtp.gmail.com"></label>
+      <label>Port <input name="port" id="port" type="number" value="{{ cfg.port }}"></label>
+      <label>Security <select name="mode" id="mode">
+        <option value="starttls" {{ 'selected' if cfg.mode == 'starttls' }}>STARTTLS (port 587)</option>
+        <option value="ssl" {{ 'selected' if cfg.mode == 'ssl' }}>SSL (port 465)</option>
+        <option value="none" {{ 'selected' if cfg.mode == 'none' }}>None (testing only)</option></select></label></div>
+    <div class="row"><label>Login email / username <input name="user" value="{{ cfg.user }}" autocomplete="off" placeholder="yourname@gmail.com"></label>
+      <label>Password / app password <input name="password" type="password" autocomplete="new-password" placeholder="{{ 'saved - leave blank to keep' if has_password else '16-letter app password' }}"></label></div>
+    <label>"From" address <input name="sender" value="{{ cfg.sender }}" placeholder="same as login email"></label>
+    <label>Send the test email to <input name="test_to" type="email" value="{{ g.user.email }}" placeholder="any inbox you can open"></label>
+    <div class="row nf"><button class="btn" name="action" value="save">Save</button>
+      <button class="btn accent" name="action" value="test">Save &amp; send test</button></div>
+  </form>
+  <details class="cancelbox"><summary>Where do I get these details? (Gmail, 2 minutes)</summary>
+    <ol class="small">
+      <li>Google Account → <b>Security</b> → turn on <b>2-Step Verification</b>.</li>
+      <li>Search “App passwords” in your Google account → create one named UniReUse → copy the 16 letters.</li>
+      <li>Choose <b>Gmail</b> above, enter your Gmail address as login, paste the app password, press <b>Save &amp; send test</b>.</li>
+      <li>Not arriving? Check Spam, then read the red message - it tells you exactly what is wrong.</li>
+    </ol>
+    <p class="small muted">The password is stored in this site's database file (<code>unireuse.db</code>) on this computer. Keep that file private.</p>
+  </details>
+</div>
+<script>
+  const sel = document.getElementById('provider'), help = document.getElementById('phelp');
+  function fill(force) {
+    const o = sel.selectedOptions[0]; help.textContent = o.dataset.help || '';
+    if (force && o.value !== 'custom') {
+      document.getElementById('host').value = o.dataset.host; document.getElementById('port').value = o.dataset.port;
+      document.getElementById('mode').value = o.dataset.mode;
+    }
+  }
+  const h = document.getElementById('host').value;                      /* pick the provider that matches saved host */
+  for (const o of sel.options) if (o.dataset.host && o.dataset.host === h) sel.value = o.value;
+  if (!h) sel.value = 'gmail';
+  sel.addEventListener('change', () => fill(true)); fill(!h);
+</script>
+{% endblock %}

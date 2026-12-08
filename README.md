@@ -1,6 +1,42 @@
-# UniReUse v2 – campus second-hand marketplace (Python / Flask)
+# UniReUse v3 – campus second-hand marketplace (Python / Flask)
 
 100% Python (Flask + SQLite). The website runs on **your own computer** and opens in any browser. No Node, no database server.
+
+## What changed in v3 and WHICH FILE to edit
+Each file has one job, so you can change one thing without breaking the rest.
+
+| I want to change... | Edit this file |
+|---|---|
+| Campuses/emails allowed, categories, conditions, meet-up places, payment methods, **colour presets** | `config.py` |
+| Verification email sending, Gmail/Outlook presets, error messages | `mailer.py` |
+| Progress steps (names, icons, percentages), meet-up time rules (how far ahead) | `deals.py` |
+| Photo/video size limits and allowed file types | `media.py` |
+| Look: colours, fonts, spacing, cards, header | `static/style.css` |
+| Theme engine (Settings page colours, dark mode) | `static/theme.js` |
+| Browser behaviour: notifications, live chat refresh, attach preview, assistant | `static/app.js` |
+| Header / menu / login bar / footer | `templates/base.html` |
+| Home page text ("Buy, sell, swap & give away...") and filters | `templates/index.html` |
+| Product card | `templates/_card.html` |
+| Progress panel (meet-up form, both-side verification) | `templates/_deal_panel.html`, `templates/_progress.html` |
+| Chat screen / messages / photo+video display | `templates/chat.html`, `templates/_chat_msgs.html` |
+| Settings (colours, profile, password) | `templates/settings.html` |
+| Admin pages | `templates/admin.html`, `templates/admin_email.html` |
+| Verify / sign-up pages | `templates/verify.html`, `templates/register.html` |
+| Logo | `templates/_logo.html` (in-page) and `static/logo.svg` (browser tab) |
+| Database, routes, business rules | `app.py` (only if you change how the system works) |
+
+Rule of thumb: wording and layout -> `templates/`, appearance -> `static/style.css`, lists and limits -> `config.py`, `deals.py`, `media.py`.
+Never needed for normal edits: `run.py`, `run.bat`, `run.sh`, `run.command`.
+
+### New in v3
+- **Transaction flow after an offer:** Offer made -> Offer accepted -> Meet-up agreed -> **Verified by both** -> Completed. The deal only completes when BOTH seller and buyer press confirm (either can undo before the other confirms). Completed items become *Sold*.
+- **Progress panel** with % bar at the top of every chat and in My List.
+- **Meet-up scheduling** with date, hour, minutes and **AM/PM**, place, note and payment method; the other person accepts or suggests another time.
+- **Photos and videos in chat** (private: only the two people can open them).
+- **Header login bar**; the search bar is hidden on login/sign-up/verify pages.
+- **Settings -> Appearance:** presets, own colours, light/dark/auto, roundness, text size. Saved to the account (or browser if logged out).
+- **Email fix:** Admin -> Email setup page, clear error messages, delivery status shown to the student and admin, manual verify fallback.
+- UI restyled after the "Second Hand Store" reference (dark green bar, cream page, orange accents, "Shop By" filters).
 
 ## Quick start (anyone can do this)
 1. Install **Python 3.9+** from https://www.python.org/downloads/ (Windows: tick **"Add python.exe to PATH"**).
@@ -40,16 +76,16 @@ Note: free hosts may reset local files; for a real launch move the database to a
 `python test_email.py you@gmail.com` checks your email settings.
 
 ## Fixing "I don't receive the verification code"
-The old version only *displayed* the code – it never sent email. v2 sends a real email over SMTP.
-1. Google Account → Security → turn on **2-Step Verification**, then create an **App password**.
-2. In `.env` set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER`, `SMTP_PASSWORD` (the 16-char app password), `SMTP_FROM`.
-3. Test it: `python test_email.py you@gmail.com`
-4. Restart `python app.py`.
+The site cannot send email by itself. It needs ONE sender mailbox (e.g. a Gmail made for the project):
+1. Run the app, log in as admin (`admin@student.uitm.edu.my` / `admin123`).
+2. Menu (top-right) -> **Email setup**. Pick **Gmail**, enter the Gmail address and a 16-letter *App password*
+   (Google Account -> Security -> 2-Step Verification -> App passwords).
+3. Press **Save & send test**. A green message means students will now receive codes. A red message says exactly what is wrong.
+- Not arriving? Check Spam/Junk first. School mail servers can delay a few minutes.
+- Until this is set up the app is in **demo mode**: the code is shown on screen and the admin sees a warning.
+- Emergency fallback: Admin -> Users -> **Verify manually**.
+- You can still use `.env` (`SMTP_*` lines) or `python test_email.py you@example.com`.
 
-Also: codes last 10 min, **Resend code** has a 60 s cooldown, 5 wrong tries lock the code, and **Use a different email** fixes typos.
-Without SMTP settings the app falls back to *demo mode* (code shown on screen with a warning).
-Registration only accepts university domains: edit `ALLOWED_EMAIL_DOMAINS` in `.env`
-(for testing with a personal Gmail only, set `ALLOW_ANY_EMAIL=1`).
 
 ## Deal flow
 | Step | What happens |

@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1 class="display">Settings</h1>
+
+<section class="setbox" id="appearance">
+  <h2 class="display">🎨 Appearance <small>changes apply instantly</small></h2>
+  <div class="set-grid">
+    <div>
+      <h4>Colour theme</h4>
+      <div class="presets" id="presets">
+        {% for k, p in THEME_PRESETS.items() %}
+        <button type="button" class="preset" data-preset="{{ k }}" title="{{ p.label }}">
+          <span class="sw"><i style="background:{{ p.brand }}"></i><i style="background:{{ p.brand2 }}"></i><i style="background:{{ p.accent }}"></i><i style="background:{{ p.bg }}"></i></span>
+          <span>{{ p.label }}</span></button>
+        {% endfor %}
+      </div>
+      <h4>Make your own</h4>
+      <div class="pickers">
+        <label>Top bar &amp; buttons <input type="color" id="c-brand"></label>
+        <label>Secondary (panels) <input type="color" id="c-brand2"></label>
+        <label>Highlight (tags, call-to-action) <input type="color" id="c-accent"></label>
+        <label>Page background <input type="color" id="c-bg"></label>
+      </div>
+      <h4>Mode</h4>
+      <div class="seg" id="modes">
+        <label><input type="radio" name="mode" value="light"> ☀️ Light</label>
+        <label><input type="radio" name="mode" value="dark"> 🌙 Dark</label>
+        <label><input type="radio" name="mode" value="auto"> 🖥️ Match my device</label>
+      </div>
+      <div class="row">
+        <label>Corner roundness <input type="range" id="radius" min="6" max="30" step="2"></label>
+        <label>Text size <input type="range" id="font" min="90" max="120" step="5"></label>
+      </div>
+      <div class="row nf" style="margin-top:14px">
+        <button type="button" class="btn accent" id="saveTheme">💾 Save</button>
+        <button type="button" class="btn ghost" id="resetTheme">↺ Reset to default</button>
+        <span class="muted small" id="themeMsg"></span>
+      </div>
+    </div>
+    <div class="preview" aria-label="Preview">
+      <h4>Preview</h4>
+      <div class="pv-nav">UniReUse <span>Home · Swap · Free</span></div>
+      <div class="pv-card"><div class="pv-img">🎒</div><b class="display">Sample item</b><span class="muted small">Kolej Mawar · Good</span>
+        <div class="row nf"><b>RM25</b><span class="go">→</span></div></div>
+      <div class="row nf" style="margin-top:10px"><span class="btn sm">Primary</span><span class="btn sm accent">Highlight</span><span class="btn sm ghost">Outline</span></div>
+      <div class="msg me" style="margin-top:10px;max-width:80%">Hello! Is this still available?</div>
+    </div>
+  </div>
+  {% if not g.user %}<p class="muted small">You are not logged in, so your choice is saved in this browser only. Log in to keep it on every device.</p>{% endif %}
+</section>
+
+{% if g.user and g.user.verified %}
+<section class="setbox">
+  <h2 class="display">👤 Profile</h2>
+  <form method="post" action="{{ url_for('settings_profile') }}" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>Name <input name="name" value="{{ g.user.name }}" required maxlength="60"></label>
+    <label>Residential college <select name="college">{% for c in LOCATIONS %}<option {{ 'selected' if c == g.user.college }}>{{ c }}</option>{% endfor %}</select></label>
+    <button class="btn">Save profile</button>
+  </form>
+  <p class="muted small">Email: {{ g.user.email }} (verified)</p>
+</section>
+<section class="setbox">
+  <h2 class="display">🔑 Change password</h2>
+  <form method="post" action="{{ url_for('settings_password') }}" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>Current password <input type="password" name="current" required autocomplete="current-password"></label>
+    <label>New password (6+ characters) <input type="password" name="new" required minlength="6" autocomplete="new-password"></label>
+    <button class="btn">Change password</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

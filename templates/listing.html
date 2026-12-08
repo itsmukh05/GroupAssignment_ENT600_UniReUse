@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_offer_card.html" import offer_card with context %}
+{% from "_progress.html" import stepper %}
 {% block title %}{{ l.title }}{% endblock %}
 {% block content %}
 {% set me = g.user.id if g.user else none %}
@@ -11,11 +12,11 @@
     {% else %}<span class="emoji big">{{ CATEGORIES.get(l.category, '📦') }}</span>{% endif %}
   </div>
   <div class="dinfo">
-    <div class="crumbs"><a href="{{ url_for('index', category=l.category) }}">{{ l.category }}</a>
+    <div class="crumbs"><a href="{{ url_for('index', category=l.category) }}#catalog">{{ l.category }}</a>
       · <span class="badge {{ l.status|lower }}">{{ l.status }}</span>
       {% if l.type == 'free' %}· <span class="badge">Free</span>{% elif l.type == 'exchange' %}· <span class="badge">Swap only</span>{% endif %}
       {% if l.allow_swap and l.type != 'exchange' %}· <span class="badge">🔄 Open to swaps</span>{% endif %}</div>
-    <h1>{{ l.title }}</h1>
+    <h1 class="display">{{ l.title }}</h1>
     <div class="bigprice">{% if l.type == 'free' %}Free{% elif l.type == 'exchange' %}Swap{% else %}{{ l.price|rm }}{% endif %}</div>
     {% if l.exchange_for %}<p class="swapfor">🔄 Looking to swap for: <b>{{ l.exchange_for }}</b></p>{% endif %}
     <ul class="facts">
@@ -41,23 +42,23 @@
     <div class="seller">
       <div class="avatar">{{ l.seller_name[0] }}</div>
       <div><b>{{ l.seller_name }}</b> <span class="vbadge">✔ Verified student</span><br>
-        <small>{{ l.seller_college }} · {{ deals }} deal{{ '' if deals == 1 else 's' }} · joined {{ l.seller_since[:7] }}</small></div>
+        <small>{{ l.seller_college }} · {{ deals }} completed deal{{ '' if deals == 1 else 's' }} · joined {{ l.seller_since[:7] }}</small></div>
     </div>
 
-    {# ---------- private deal banner ---------- #}
-    {% if l.status == 'Deal' %}
+    {# ---------- private deal / sold banner with progress ---------- #}
+    {% if deal %}
       <div class="dealbar">
-        🤝 <b>Deal in progress</b> — hidden from the marketplace.<br>
-        {% if is_seller %}Buyer: <b>{{ buyer.name if buyer }}</b>{% else %}Seller: <b>{{ l.seller_name }}</b>{% endif %}
-        · {% if l.deal_kind == 'swap' %}Swap{% if swap_partner %} with “{{ swap_partner.title }}”{% endif %}{% if l.deal_price %} + {{ l.deal_price|rm }} top-up{% endif %}{% else %}Agreed price: <b>{{ l.deal_price|rm }}</b>{% endif %}
+        <h3>{{ '🎉 Transaction complete' if deal.status == 'completed' else '🤝 Deal in progress' }} <small class="muted">private - hidden from the marketplace</small></h3>
+        {{ stepper(deal.progress) }}
+        <p>
+          {% if deal.kind == 'swap' %}Swap{% if deal.swap_title %} with “{{ deal.swap_title }}”{% endif %}{% if deal.price %} + {{ deal.price|rm }} top-up{% endif %}
+          {% else %}Agreed: <b>{{ deal.price|rm if deal.price else 'Free' }}</b>{% endif %}
+          · {{ 'Buyer' if is_seller else 'Seller' }}: <b>{{ deal.buyer_name if is_seller else deal.seller_name }}</b>
+          {% if deal.meet_status == 'confirmed' %}<br>📅 {{ deal.meet_at|fmt_dt }} · {{ deal.meet_place }}{% endif %}
+        </p>
         <div class="actions">
-          {% if is_seller %}<a class="btn sm" href="{{ url_for('chat', lid=l.id, other=l.buyer_id) }}">💬 Chat with buyer</a>
-          {% elif is_buyer %}<a class="btn sm" href="{{ url_for('chat', lid=l.id, other=l.seller_id) }}">💬 Chat with seller</a>{% endif %}
-          {% if is_seller or is_buyer %}
-          <form method="post" action="{{ url_for('cancel_deal_route', lid=l.id) }}" class="row nf" onsubmit="return confirm('Cancel this deal and put the item back on the marketplace?')">
-            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-            <input name="reason" placeholder="Reason (optional)" style="width:180px">
-            <button class="btn danger sm">Cancel deal</button></form>
+          {% if is_seller or is_buyer or deal.seller_id == me or deal.buyer_id == me %}
+          <a class="btn accent sm" href="{{ url_for('chat', lid=deal.listing_id, other=(deal.buyer_id if me == deal.seller_id else deal.seller_id)) }}">📊 Open progress panel</a>
           {% endif %}
         </div>
       </div>
@@ -68,7 +69,7 @@
     {# ---------- seller tools ---------- #}
     {% if is_seller %}
       <div class="actions">
-        {% if l.status != 'Deal' %}<a class="btn" href="{{ url_for('edit_listing', lid=l.id) }}">✏️ Edit listing</a>{% endif %}
+        {% if l.status not in ['Deal', 'Sold'] %}<a class="btn accent" href="{{ url_for('edit_listing', lid=l.id) }}">✏️ Edit listing</a>{% endif %}
         <a class="btn ghost" href="{{ url_for('my_list') }}">Back to My List</a>
       </div>
       {% if seller_offers %}
@@ -87,7 +88,7 @@
           {% if l.type != 'exchange' %}
           <form method="post" action="{{ url_for('buy_now', lid=l.id) }}" class="inline" onsubmit="return confirm('Make a deal now at the listed price?')">
             <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-            <button class="btn">{{ '🎁 Claim for free' if l.type == 'free' else '⚡ Buy now ' ~ (l.price|rm) }}</button></form>
+            <button class="btn accent">{{ '🎁 Claim for free' if l.type == 'free' else '⚡ Buy now ' ~ (l.price|rm) }}</button></form>
           {% endif %}
           <a class="btn ghost" href="{{ url_for('chat', lid=l.id, other=l.seller_id) }}">💬 Chat with seller</a>
           <form method="post" action="{{ url_for('toggle_fav', lid=l.id) }}" class="inline">
@@ -111,7 +112,7 @@
               <select name="swap_listing_id">{% for s in swappable %}<option value="{{ s.id }}">{{ s.title }}</option>{% endfor %}</select></label>
             <div class="row"><label>Cash top-up you add (RM, optional) <input type="number" name="topup" min="0" step="0.5" value="0"></label>
               <label>Note <input name="note" maxlength="300" placeholder="e.g. mine is newer"></label></div>
-            <button class="btn sm">Send swap proposal</button></form>
+            <button class="btn accent sm">Send swap proposal</button></form>
           {% else %}<p class="muted">You need an available listing of your own to swap. <a href="{{ url_for('sell') }}">List an item first</a>.</p>{% endif %}
         </div>
         {% endif %}
@@ -121,7 +122,7 @@
             <input name="reason" placeholder="Why? (scam, prohibited item, wrong info…)" required>
             <button class="btn sm">Submit</button></form></details>
       {% else %}
-        <div class="actions"><a class="btn" href="{{ url_for('login', next=request.path) }}">Log in to buy, offer or swap</a></div>
+        <div class="actions"><a class="btn accent" href="{{ url_for('login', next=request.path) }}">Log in to buy, offer or swap</a></div>
       {% endif %}
     {% endif %}
     <p class="safe">🛡️ Safety tip: meet at the campus point shown above, in daylight, and inspect before you pay.</p>

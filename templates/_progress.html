@@ -1,0 +1,14 @@
+{# Progress stepper. Used in the chat panel, My List and the listing page.
+   p = {steps:[{label,icon,state,note}], percent}.  compact=True hides notes + bar. #}
+{% macro stepper(p, compact=False) %}
+<div class="stepper {{ 'compact' if compact }}" role="list" aria-label="Item progress">
+  {% for s in p.steps %}
+  <div class="step {{ s.state }}" role="listitem">
+    <div class="bub">{% if s.state == 'done' %}✓{% else %}{{ s.icon }}{% endif %}</div>
+    <div class="slabel">{{ s.label }}</div>
+    {% if not compact and s.note %}<div class="snote">{{ s.note }}</div>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% if not compact %}<div class="pbar" aria-hidden="true"><i style="width: {{ p.percent }}%"></i></div>{% endif %}
+{% endmacro %}

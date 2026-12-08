@@ -1,12 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Admin{% endblock %}
 {% block content %}
-<h1>Admin dashboard</h1>
+<h1 class="display">Admin dashboard</h1>
+
+{% if not email_ready %}
+<div class="flash warn">✉️ <b>Email is not connected</b>, so students do not receive verification codes.
+  <a href="{{ url_for('admin_email') }}"><b>Set it up now (2 minutes) →</b></a></div>
+{% endif %}
+{% if default_admin %}
+<div class="flash warn">🔑 You are still using the demo admin password. <a href="{{ url_for('settings') }}">Change it in Settings</a> before sharing this site.</div>
+{% endif %}
+
 <div class="stats">
   <div><b>{{ stats.users }}</b>Users</div><div><b>{{ stats.listings }}</b>Live listings</div>
-  <div><b>{{ stats.deals }}</b>Deals in progress</div><div><b>{{ stats.free }}</b>Free giveaways</div>
+  <div><b>{{ stats.deals }}</b>Deals in progress</div><div><b>{{ stats.completed }}</b>Completed deals</div>
 </div>
-<h2>Reported listings</h2>
+
+<h2 class="display">Reported listings</h2>
 {% if reports %}
 <table class="tbl">
   <tr><th>Listing</th><th>Reason</th><th>By</th><th>Status</th><th></th></tr>
@@ -19,7 +29,12 @@
     </td></tr>{% endfor %}
 </table>
 {% else %}<p class="empty">No reports. 🎉</p>{% endif %}
-<h2>Users</h2>
-<table class="tbl"><tr><th>Name</th><th>Email</th><th>Verified</th><th>Joined</th></tr>
-{% for u in users %}<tr><td>{{ u.name }}</td><td>{{ u.email }}</td><td>{{ '✔' if u.verified else '✗' }}</td><td>{{ u.created[:10] }}</td></tr>{% endfor %}</table>
+
+<h2 class="display">Users</h2>
+<table class="tbl"><tr><th>Name</th><th>Email</th><th>Verified</th><th>Email status</th><th>Joined</th><th></th></tr>
+{% for u in users %}<tr><td>{{ u.name }}</td><td>{{ u.email }}</td><td>{{ '✔' if u.verified else '✗' }}</td>
+  <td>{% if not u.verified %}{{ {'sent': '✅ sent', 'failed': '❌ failed', 'demo': '⚠️ not sent (demo)'}.get(u.mail_status, '-') }}
+      {% if u.mail_error %}<br><small class="muted">{{ u.mail_error[:90] }}</small>{% endif %}{% else %}<span class="muted">-</span>{% endif %}</td>
+  <td>{{ u.created[:10] }}</td>
+  <td>{% if not u.verified %}<form method="post" action="{{ url_for('admin_verify', uid=u.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn sm accent">Verify manually</button></form>{% endif %}</td></tr>{% endfor %}</table>
 {% endblock %}

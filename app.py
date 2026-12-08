@@ -11,57 +11,34 @@ import json
 import os
 import re
 import secrets
-import smtplib
 import sqlite3
-import ssl
 import urllib.request
 from datetime import datetime, timedelta
-from email.message import EmailMessage
 from functools import wraps
+from html import escape as html_escape
 
 from flask import (Flask, abort, flash, g, jsonify, redirect, render_template,
-                   request, session, url_for)
+                   request, send_from_directory, session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
+# Settings & helper modules (each can be edited on its own - see README "Which file to edit").
+import config                      # campus lists, allowed email domains, colour presets   (loads .env)
+import deals as dl                 # progress steps + meet-up time rules
+import mailer                      # sending the verification email
+import media as md                 # chat photo/video validation
+from config import (ALLOWED_DOMAINS, ALLOW_ANY_EMAIL, CATEGORIES, CONDITIONS, DEFAULT_THEME, LOCATIONS,
+                    PAYMENT_METHODS, THEME_PRESETS, TYPES)
+
 BASE = os.path.dirname(os.path.abspath(__file__))
-
-
-def load_env():
-    """Tiny .env loader (KEY=VALUE per line) so you don't need python-dotenv."""
-    path = os.path.join(BASE, ".env")
-    if not os.path.exists(path):
-        return
-    for line in open(path, encoding="utf-8"):
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
-
-
-load_env()
-
 DB_PATH = os.path.join(BASE, "unireuse.db")
-UPLOAD_DIR = os.path.join(BASE, "static", "uploads")
+UPLOAD_DIR = os.path.join(BASE, "static", "uploads")            # public listing photos
+CHAT_DIR = os.path.join(BASE, "chat_media")                     # private chat photos/videos (not under /static)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+os.makedirs(CHAT_DIR, exist_ok=True)
 FMT = "%Y-%m-%d %H:%M:%S"
-
-# Only these email domains may register (override with ALLOWED_EMAIL_DOMAINS="a.edu.my,b.edu.my").
-ALLOWED_DOMAINS = tuple(d.strip().lower() for d in os.environ.get(
-    "ALLOWED_EMAIL_DOMAINS",
-    "uitm.edu.my,siswa.um.edu.my,student.usm.my,graduate.utm.my,edu.my").split(",") if d.strip())
-ALLOW_ANY_EMAIL = os.environ.get("ALLOW_ANY_EMAIL") == "1"   # testing only
-
-CATEGORIES = {
-    "Electronics": "💻", "Textbooks": "📚", "Hostel Essentials": "🛏️",
-    "Lab & Study Gear": "🥼", "Furniture": "🪑", "Appliances": "🔌",
-    "Sports": "🏀", "Clothing": "👕", "Others": "📦",
-}
-CONDITIONS = ["Brand new", "Like new", "Good", "Fair", "For parts"]
-LOCATIONS = ["Kolej Perdana", "Kolej Seroja", "Kolej Mawar", "Kolej Cempaka",
-             "Faculty of Computer Science & Maths (FSKM)", "Main Library",
-             "Student Centre / Cafeteria", "Main Gate", "Off-campus (nearby)"]
-TYPES = {"sell": "For sale", "exchange": "Swap only", "free": "Free"}
+SITE_NAME = "UniReUse"
+mailer.configure(DB_PATH, SITE_NAME)
 
 app = Flask(__name__)
 
@@ -90,7 +67,7 @@ def get_secret_key():
 
 
 app.config["SECRET_KEY"] = get_secret_key()
-app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = md.MAX_REQUEST_BYTES
 ALLOWED_EXT = {"png", "jpg", "jpeg", "webp", "gif"}
 
 
@@ -139,13 +116,23 @@ CREATE TABLE IF NOT EXISTS favorites(
 CREATE TABLE IF NOT EXISTS reports(
   id INTEGER PRIMARY KEY, listing_id INTEGER, reporter_id INTEGER,
   reason TEXT, resolved INTEGER DEFAULT 0, created TEXT);
+CREATE TABLE IF NOT EXISTS deals(                 -- one row per transaction (swaps link two listings)
+  id INTEGER PRIMARY KEY, listing_id INTEGER, swap_listing_id INTEGER, seller_id INTEGER, buyer_id INTEGER,
+  price REAL DEFAULT 0, kind TEXT, status TEXT DEFAULT 'active',       -- active | completed | cancelled
+  pay_method TEXT, meet_at TEXT, meet_place TEXT, meet_note TEXT, meet_by INTEGER,
+  meet_status TEXT DEFAULT 'none',                                     -- none | proposed | confirmed
+  seller_confirmed_at TEXT, buyer_confirmed_at TEXT, completed_at TEXT,
+  cancel_reason TEXT, cancelled_by INTEGER, created TEXT);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 """
 
-MIGRATIONS = {  # lets a database created by v1 upgrade in place
-    "users": [("code_expires", "TEXT"), ("code_sent", "TEXT"), ("attempts", "INTEGER DEFAULT 0")],
+MIGRATIONS = {  # lets a database created by an older version upgrade in place
+    "users": [("code_expires", "TEXT"), ("code_sent", "TEXT"), ("attempts", "INTEGER DEFAULT 0"),
+              ("theme", "TEXT"), ("mail_status", "TEXT"), ("mail_error", "TEXT"), ("mail_at", "TEXT")],
     "listings": [("allow_swap", "INTEGER DEFAULT 0"), ("buyer_id", "INTEGER"), ("deal_price", "REAL"),
-                 ("deal_kind", "TEXT"), ("swap_with", "INTEGER"), ("deal_at", "TEXT")],
-    "messages": [("kind", "TEXT DEFAULT 'text'"), ("offer_id", "INTEGER"), ("is_read", "INTEGER DEFAULT 0")],
+                 ("deal_kind", "TEXT"), ("swap_with", "INTEGER"), ("deal_at", "TEXT"), ("deal_id", "INTEGER")],
+    "messages": [("kind", "TEXT DEFAULT 'text'"), ("offer_id", "INTEGER"), ("is_read", "INTEGER DEFAULT 0"),
+                 ("media", "TEXT"), ("media_type", "TEXT")],
 }
 
 
@@ -155,17 +142,40 @@ def now():
 
 def init_db():
     db = sqlite3.connect(DB_PATH)
+    db.row_factory = sqlite3.Row
+    first_run_of_deals = not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='deals'").fetchone()
     db.executescript(SCHEMA)
     for table, cols in MIGRATIONS.items():
         have = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
         for col, decl in cols:
             if col not in have:
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
-    db.execute("UPDATE listings SET status='Available' WHERE status IN ('Reserved','Sold')")
+    if first_run_of_deals:
+        legacy_upgrade(db)
     if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
         seed(db)
     db.commit()
     db.close()
+
+
+def legacy_upgrade(db):
+    """Runs once when an older database (v1/v2) is opened by this version."""
+    db.execute("UPDATE listings SET status='Available' WHERE status IN ('Reserved','Sold')")   # v1 statuses
+    for l in db.execute("SELECT * FROM listings WHERE status='Deal' ORDER BY id").fetchall():
+        if db.execute("SELECT deal_id FROM listings WHERE id=?", (l["id"],)).fetchone()[0]:
+            continue                                  # partner of a swap we already converted
+        main, partner = l, None
+        if l["swap_with"]:
+            partner = db.execute("SELECT * FROM listings WHERE id=?", (l["swap_with"],)).fetchone()
+            acc = db.execute("SELECT listing_id FROM offers WHERE status='accepted' AND listing_id IN (?,?) ORDER BY id DESC LIMIT 1",
+                             (l["id"], l["swap_with"])).fetchone()
+            if acc and acc[0] == l["swap_with"]:
+                main, partner = partner, l
+        did = db.execute("INSERT INTO deals(listing_id,swap_listing_id,seller_id,buyer_id,price,kind,status,meet_status,created) "
+                         "VALUES(?,?,?,?,?,?,'active','none',?)",
+                         (main["id"], partner["id"] if partner else None, main["seller_id"], main["buyer_id"],
+                          main["deal_price"] or 0, main["deal_kind"] or "offer", main["deal_at"] or now())).lastrowid
+        db.execute("UPDATE listings SET deal_id=? WHERE id IN (?,?)", (did, main["id"], partner["id"] if partner else main["id"]))
 
 
 def seed(db):
@@ -199,6 +209,17 @@ def seed(db):
     add_msg(db, 1, 3, 2, "Hi! Is the fan still available?")
     db.execute("INSERT INTO offers(listing_id,buyer_id,kind,amount,status,created,updated) VALUES(1,3,'price',20,'pending',?,?)", (now(), now()))
     add_msg(db, 1, 3, 2, "Offer: RM20", "offer", 1)
+    # a demo deal already in progress: Aisyah (2) buys Farhan's (4) calculator; Farhan proposed a meet-up
+    tomorrow = (datetime.now() + timedelta(days=1)).replace(hour=15, minute=30, second=0, microsecond=0).strftime(FMT)
+    db.execute("INSERT INTO offers(listing_id,buyer_id,kind,amount,status,created,updated) VALUES(6,2,'price',30,'accepted',?,?)", (now(), now()))
+    oid = db.execute("SELECT MAX(id) FROM offers").fetchone()[0]
+    did = db.execute("INSERT INTO deals(listing_id,seller_id,buyer_id,price,kind,status,pay_method,meet_at,meet_place,meet_note,meet_by,meet_status,created) "
+                     "VALUES(6,4,2,30,'offer','active','Cash at meet-up',?,'Student Centre / Cafeteria','By the main cafeteria entrance',4,'proposed',?)",
+                     (tomorrow, now())).lastrowid
+    db.execute("UPDATE listings SET status='Deal', buyer_id=2, deal_price=30, deal_kind='offer', deal_at=?, deal_id=? WHERE id=6", (now(), did))
+    add_msg(db, 6, 2, 4, "Offer: RM30", "offer", oid)
+    add_msg(db, 6, 4, 2, "🤝 Offer accepted - deal made (RM30). Next: agree a meet-up time in the progress panel.", "system")
+    add_msg(db, 6, 4, 2, f"📅 Farhan Danish proposed a meet-up: {dl.fmt_dt(tomorrow)} at Student Centre / Cafeteria. Open the progress panel to accept or suggest another time.", "system")
 
 
 # ================================================================ helpers
@@ -287,6 +308,39 @@ def money(v):
 app.jinja_env.globals.update(csrf_token=csrf_token, CATEGORIES=CATEGORIES, TYPES=TYPES,
                              time_left=time_left, CONDITIONS=CONDITIONS, LOCATIONS=LOCATIONS)
 app.jinja_env.filters["rm"] = money
+app.jinja_env.filters["fmt_dt"] = dl.fmt_dt
+app.jinja_env.filters["rel_time"] = dl.rel_time
+app.jinja_env.globals.update(
+    PAYMENT_METHODS=PAYMENT_METHODS, HOURS=list(range(1, 13)), MINUTES=list(range(0, 60, 5)),
+    MAX_IMAGE_MB=md.MAX_IMAGE_MB, MAX_VIDEO_MB=md.MAX_VIDEO_MB, SITE_NAME=SITE_NAME,
+    offer_progress=dl.offer_progress, today_iso=lambda: datetime.now().strftime("%Y-%m-%d"))
+
+
+@app.template_filter("is_new")
+def is_new(created):
+    try:
+        return (datetime.now() - datetime.strptime(created, FMT)).days < 3
+    except (TypeError, ValueError):
+        return False
+
+
+@app.context_processor
+def inject_globals():
+    """Values every page needs: saved colour theme, the My List counter and email status."""
+    theme, count = None, 0
+    u = g.get("user")
+    if u:
+        try:
+            theme = json.loads(u["theme"]) if u["theme"] else None
+        except (ValueError, TypeError):
+            theme = None
+        if u["verified"]:
+            db, me = get_db(), u["id"]
+            count = db.execute("SELECT COUNT(*) FROM deals WHERE status='active' AND (seller_id=? OR buyer_id=?)", (me, me)).fetchone()[0]
+            count += db.execute("SELECT COUNT(*) FROM offers o JOIN listings l ON l.id=o.listing_id WHERE o.status IN ('pending','countered') "
+                                "AND (o.buyer_id=? OR l.seller_id=?)", (me, me)).fetchone()[0]
+    return dict(user_theme=theme, mylist_count=count, THEME_PRESETS=THEME_PRESETS, DEFAULT_THEME=DEFAULT_THEME,
+                email_ready=mailer.is_configured())
 
 
 def add_msg(db, lid, sender, receiver, body, kind="text", offer_id=None):
@@ -296,6 +350,26 @@ def add_msg(db, lid, sender, receiver, body, kind="text", offer_id=None):
 
 def get_listing(db, lid):
     return db.execute("SELECT * FROM listings WHERE id=?", (lid,)).fetchone()
+
+
+def get_deal(db, did):
+    return db.execute("SELECT * FROM deals WHERE id=?", (did,)).fetchone() if did else None
+
+
+def user_name(db, uid):
+    r = db.execute("SELECT name FROM users WHERE id=?", (uid,)).fetchone()
+    return r["name"] if r else "Someone"
+
+
+def deal_view(db, d):
+    """A deal plus everything a template needs to draw it (names, titles, progress)."""
+    v = dict(d)
+    main = get_listing(db, d["listing_id"])
+    sw = get_listing(db, d["swap_listing_id"]) if d["swap_listing_id"] else None
+    v.update(seller_name=user_name(db, d["seller_id"]), buyer_name=user_name(db, d["buyer_id"]),
+             title=main["title"] if main else "(removed)", location=main["location"] if main else "",
+             swap_title=sw["title"] if sw else None, progress=dl.deal_progress(d))
+    return v
 
 
 def enrich_offer(db, o):
@@ -309,64 +383,41 @@ def enrich_offer(db, o):
 
 # ================================================================ email
 def smtp_configured():
-    return bool(os.environ.get("SMTP_HOST"))
+    return mailer.is_configured()
 
 
 def send_email(to, subject, text, html=None):
-    """Send via SMTP. Returns (ok, error_message)."""
-    if not smtp_configured():
-        return False, "SMTP is not configured"
-    host = os.environ["SMTP_HOST"]
-    port = int(os.environ.get("SMTP_PORT", "587"))
-    user, pw = os.environ.get("SMTP_USER"), os.environ.get("SMTP_PASSWORD")
-    sender = os.environ.get("SMTP_FROM") or user or "no-reply@unireuse.local"
-    msg = EmailMessage()
-    msg["Subject"], msg["To"] = subject, to
-    msg["From"] = f"UniReUse <{sender}>"
-    msg.set_content(text)
-    if html:
-        msg.add_alternative(html, subtype="html")
-    try:
-        ctx = ssl.create_default_context()
-        if os.environ.get("SMTP_SSL") == "1" or port == 465:
-            with smtplib.SMTP_SSL(host, port, timeout=15, context=ctx) as s:
-                if user and pw:
-                    s.login(user, pw)
-                s.send_message(msg)
-        else:
-            with smtplib.SMTP(host, port, timeout=15) as s:
-                s.ehlo()
-                if os.environ.get("SMTP_STARTTLS", "1") != "0":
-                    s.starttls(context=ctx)
-                    s.ehlo()
-                if user and pw:
-                    s.login(user, pw)
-                s.send_message(msg)
-        return True, None
-    except Exception as e:  # noqa: BLE001 - shown to the user so they can fix settings
-        return False, f"{type(e).__name__}: {e}"
+    """Send via the SMTP account saved on Admin > Email setup (or .env). Returns (ok, error_message)."""
+    return mailer.send(to, subject, text, html)
 
 
 def issue_code(db, user):
-    """Create a fresh 6-digit code, store it (10 min expiry) and email it."""
+    """Create a fresh 6-digit code, store it (10 min expiry), email it and remember whether it worked."""
     code = f"{secrets.randbelow(1000000):06d}"
     db.execute("UPDATE users SET code=?, code_expires=?, code_sent=?, attempts=0 WHERE id=?",
                (code, (datetime.now() + timedelta(minutes=10)).strftime(FMT), now(), user["id"]))
-    db.commit()
+    name = html_escape(user["name"])
     html = (f"<div style='font-family:Arial,sans-serif;max-width:420px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px'>"
-            f"<h2 style='color:#4f46e5;margin:0 0 8px'>UniReUse</h2><p>Hi {user['name']}, use this code to verify your university email:</p>"
+            f"<h2 style='color:#0a3d2e;margin:0 0 8px'>{SITE_NAME}</h2><p>Hi {name}, use this code to verify your university email:</p>"
             f"<p style='font-size:34px;letter-spacing:8px;font-weight:700;margin:16px 0'>{code}</p>"
             f"<p style='color:#64748b;font-size:13px'>It expires in 10 minutes. If you didn't sign up, ignore this email.</p></div>")
-    ok, err = send_email(user["email"], f"{code} is your UniReUse verification code",
-                         f"Hi {user['name']},\n\nYour UniReUse verification code is {code}.\nIt expires in 10 minutes.\n", html)
-    if ok:
-        flash(f"We sent a 6-digit code to {user['email']}. Check your Inbox and Spam/Junk folder.", "ok")
-    elif not smtp_configured():
-        print(f"[UniReUse] SMTP not configured - verification code for {user['email']}: {code}")
-        flash(f"Email sending isn't set up on this server yet (see README), so demo mode shows your code here: {code}", "warn")
+    if not smtp_configured():
+        status, err = "demo", None
+        print(f"[{SITE_NAME}] Email not set up - verification code for {user['email']}: {code}")
+        flash(f"Email isn't set up on this site yet, so no email was sent. Demo mode shows your code here: {code}. "
+              "(The site admin can fix this in Admin > Email setup.)", "warn")
     else:
-        print(f"[UniReUse] email failed for {user['email']}: {err}")
-        flash(f"We couldn't send the email ({err}). Check the SMTP settings in .env, then press Resend.", "error")
+        ok, err = send_email(user["email"], f"{code} is your {SITE_NAME} verification code",
+                             f"Hi {user['name']},\n\nYour {SITE_NAME} verification code is {code}.\nIt expires in 10 minutes.\n", html)
+        status = "sent" if ok else "failed"
+        if ok:
+            flash(f"We sent a 6-digit code to {user['email']}. Check your Inbox and Spam/Junk folder (school mail can take a few minutes).", "ok")
+        else:
+            print(f"[{SITE_NAME}] email failed for {user['email']}: {err}")
+            flash(f"We couldn't send the email: {err} Ask the site admin to check Admin > Email setup, "
+                  "or ask them to verify your account manually.", "error")
+    db.execute("UPDATE users SET mail_status=?, mail_error=?, mail_at=? WHERE id=?", (status, err, now(), user["id"]))
+    db.commit()
 
 
 # ================================================================ auth
@@ -480,7 +531,7 @@ def index():
     a = request.args
     q, cat, loc, typ, cond = (a.get(k, "").strip() for k in ("q", "category", "location", "type", "condition"))
     pmin, pmax = a.get("min", type=float), a.get("max", type=float)
-    sort, swap = a.get("sort", "new"), a.get("swap", "")
+    sort, swap, bundle = a.get("sort", "new"), a.get("swap", ""), a.get("bundle", "")
 
     # Dashboard only shows items that are still Available (deals disappear).
     sql = ("SELECT l.*, u.name AS seller_name FROM listings l JOIN users u ON u.id=l.seller_id "
@@ -495,6 +546,8 @@ def index():
             args.append(val)
     if swap:
         sql += " AND (l.allow_swap=1 OR l.type='exchange')"
+    if bundle:
+        sql += " AND l.is_bundle=1"
     if pmin is not None:
         sql += " AND l.price>=?"
         args.append(pmin)
@@ -504,12 +557,25 @@ def index():
     sql += {"new": " ORDER BY l.created DESC, l.id DESC", "low": " ORDER BY l.price ASC",
             "high": " ORDER BY l.price DESC", "pop": " ORDER BY l.views DESC"}.get(sort, " ORDER BY l.created DESC")
     items = get_db().execute(sql, args).fetchall()
-    moving = get_db().execute(
-        "SELECT l.*, u.name AS seller_name FROM listings l JOIN users u ON u.id=l.seller_id "
-        "WHERE l.is_bundle=1 AND l.status='Available' ORDER BY l.expires_at ASC LIMIT 4").fetchall()
-    filtered = any([q, cat, loc, typ, cond, swap, pmin is not None, pmax is not None])
-    return render_template("index.html", items=items, moving=moving, q=q, cat=cat, loc=loc, typ=typ,
-                           cond=cond, pmin=pmin, pmax=pmax, sort=sort, swap=swap, filtered=filtered)
+    filtered = any([q, cat, loc, typ, cond, swap, bundle, pmin is not None, pmax is not None])
+    # Featured panel (top right of the home page): the Move-Out Bundle with the biggest saving, else the newest item.
+    featured = featured_items = None
+    save_pct = 0
+    if not filtered:
+        db = get_db()
+        featured = db.execute(
+            "SELECT l.*, (SELECT COALESCE(SUM(price),0) FROM bundle_items b WHERE b.listing_id=l.id) AS separate_total "
+            "FROM listings l WHERE l.status='Available' AND l.is_bundle=1 "
+            "ORDER BY (separate_total - l.price) DESC LIMIT 1").fetchone()
+        if featured:
+            featured_items = [r["name"] for r in db.execute("SELECT name FROM bundle_items WHERE listing_id=? LIMIT 4", (featured["id"],))]
+            if featured["separate_total"] > featured["price"] > 0:
+                save_pct = round(100 * (featured["separate_total"] - featured["price"]) / featured["separate_total"])
+        elif items:
+            featured = dict(items[0], separate_total=0)
+    return render_template("index.html", items=items, q=q, cat=cat, loc=loc, typ=typ, cond=cond, pmin=pmin,
+                           pmax=pmax, sort=sort, swap=swap, bundle=bundle, filtered=filtered, featured=featured,
+                           featured_items=featured_items or [], save_pct=save_pct)
 
 
 @app.route("/listing/<int:lid>")
@@ -527,7 +593,11 @@ def listing(lid):
         db.execute("UPDATE listings SET views=views+1 WHERE id=?", (lid,))
         db.commit()
     bundle = db.execute("SELECT * FROM bundle_items WHERE listing_id=?", (lid,)).fetchall()
-    deals = db.execute("SELECT COUNT(*) FROM listings WHERE seller_id=? AND status='Deal'", (l["seller_id"],)).fetchone()[0]
+    deals = db.execute("SELECT COUNT(*) FROM deals WHERE seller_id=? AND status='completed'", (l["seller_id"],)).fetchone()[0]
+    deal = None
+    if l["deal_id"] and involved:
+        d = get_deal(db, l["deal_id"])
+        deal = deal_view(db, d) if d else None
     is_fav = bool(me and db.execute("SELECT 1 FROM favorites WHERE user_id=? AND listing_id=?", (me, lid)).fetchone())
     my_offer = seller_offers = swappable = None
     if me and me != l["seller_id"]:
@@ -539,7 +609,7 @@ def listing(lid):
             "SELECT * FROM offers WHERE listing_id=? AND status IN ('pending','countered') ORDER BY id DESC", (lid,))]
     buyer = db.execute("SELECT name FROM users WHERE id=?", (l["buyer_id"],)).fetchone() if l["buyer_id"] else None
     swap_partner = get_listing(db, l["swap_with"]) if l["swap_with"] else None
-    return render_template("listing.html", l=l, bundle=bundle, deals=deals, is_fav=is_fav,
+    return render_template("listing.html", l=l, bundle=bundle, deals=deals, deal=deal, is_fav=is_fav,
                            separate_total=sum(b["price"] for b in bundle), my_offer=my_offer,
                            seller_offers=seller_offers, swappable=swappable, buyer=buyer, swap_partner=swap_partner)
 
@@ -613,8 +683,8 @@ def edit_listing(lid):
     l = get_listing(db, lid)
     if not l or l["seller_id"] != g.user["id"]:
         abort(403)
-    if l["status"] == "Deal":
-        flash("This item is in a deal. Cancel the deal first if you need to change it.", "warn")
+    if l["status"] in ("Deal", "Sold"):
+        flash("This item is in a deal or already sold, so it can't be edited. (Cancel the deal first if you need to change it.)", "warn")
         return redirect(url_for("my_list"))
     if request.method == "POST":
         data, err = parse_form(request.form)
@@ -647,8 +717,8 @@ def delete_listing(lid):
     l = get_listing(db, lid)
     if not l or (l["seller_id"] != g.user["id"] and not g.user["is_admin"]):
         abort(403)
-    if l["status"] == "Deal":
-        flash("This item is in a deal - cancel the deal first.", "warn")
+    if l["status"] in ("Deal", "Sold"):
+        flash("This item is in a deal or already sold - it is kept in your history.", "warn")
         return redirect(url_for("my_list"))
     for sql in ("DELETE FROM bundle_items WHERE listing_id=?", "DELETE FROM favorites WHERE listing_id=?",
                 "UPDATE offers SET status='cancelled', reason='Listing was removed', updated=datetime('now') "
@@ -681,38 +751,33 @@ def my_list():
           (SELECT COUNT(*) FROM offers o WHERE o.listing_id=l.id AND o.status IN ('pending','countered')) AS active_offers
         FROM listings l LEFT JOIN users b ON b.id=l.buyer_id LEFT JOIN listings sw ON sw.id=l.swap_with
         WHERE l.seller_id=? ORDER BY (l.status='Deal') DESC, l.created DESC""", (me,)).fetchall()
-    deals = db.execute("""
-        SELECT l.*, s.name AS seller_name, s.college AS seller_college, sw.title AS swap_title
-        FROM listings l JOIN users s ON s.id=l.seller_id LEFT JOIN listings sw ON sw.id=l.swap_with
-        WHERE l.buyer_id=? AND l.status='Deal' ORDER BY l.deal_at DESC""", (me,)).fetchall()
+    rows = db.execute("SELECT * FROM deals WHERE (seller_id=? OR buyer_id=?) AND status IN ('active','completed') "
+                      "ORDER BY id DESC", (me, me)).fetchall()
+    active = [deal_view(db, d) for d in rows if d["status"] == "active"]
+    done = [deal_view(db, d) for d in rows if d["status"] == "completed"]
     offers = db.execute("""
         SELECT o.*, l.title, l.price AS list_price, l.seller_id, u.name AS seller_name, sw.title AS swap_title
         FROM offers o JOIN listings l ON l.id=o.listing_id JOIN users u ON u.id=l.seller_id
         LEFT JOIN listings sw ON sw.id=o.swap_listing_id
         WHERE o.buyer_id=? AND o.status IN ('pending','countered','rejected') ORDER BY o.id DESC LIMIT 20""", (me,)).fetchall()
     favs = db.execute("SELECT l.* FROM listings l JOIN favorites f ON f.listing_id=l.id WHERE f.user_id=? AND l.status='Available'", (me,)).fetchall()
-    return render_template("my.html", selling=selling, deals=deals, offers=offers, favs=favs)
+    return render_template("my.html", selling=selling, active=active, done=done, offers=offers, favs=favs)
 
 
 # ================================================================ deal engine
-def main_listing_for(db, l):
-    """For a swap, the thread/chat lives on the listing the proposal was made on."""
-    if l["deal_kind"] == "swap":
-        o = db.execute("SELECT * FROM offers WHERE status='accepted' AND (listing_id=? OR swap_listing_id=?) ORDER BY id DESC LIMIT 1",
-                       (l["id"], l["id"])).fetchone()
-        if o:
-            return get_listing(db, o["listing_id"])
-    return l
-
-
 def make_deal(db, actor, l, buyer_id, price, kind, swap_l=None, offer_id=None):
+    """Offer accepted -> create the transaction. All its messages live on the main listing's chat thread."""
     ts = now()
-    db.execute("UPDATE listings SET status='Deal', buyer_id=?, deal_price=?, deal_kind=?, swap_with=?, deal_at=? WHERE id=?",
-               (buyer_id, price, kind, swap_l["id"] if swap_l else None, ts, l["id"]))
+    pay = PAYMENT_METHODS[0] if (price or 0) > 0 else PAYMENT_METHODS[2]
+    did = db.execute("INSERT INTO deals(listing_id,swap_listing_id,seller_id,buyer_id,price,kind,status,pay_method,meet_status,created) "
+                     "VALUES(?,?,?,?,?,?,'active',?,'none',?)",
+                     (l["id"], swap_l["id"] if swap_l else None, l["seller_id"], buyer_id, price, kind, pay, ts)).lastrowid
+    db.execute("UPDATE listings SET status='Deal', buyer_id=?, deal_price=?, deal_kind=?, swap_with=?, deal_at=?, deal_id=? WHERE id=?",
+               (buyer_id, price, kind, swap_l["id"] if swap_l else None, ts, did, l["id"]))
     targets = [l]
     if swap_l:
-        db.execute("UPDATE listings SET status='Deal', buyer_id=?, deal_price=0, deal_kind='swap', swap_with=?, deal_at=? WHERE id=?",
-                   (l["seller_id"], l["id"], ts, swap_l["id"]))
+        db.execute("UPDATE listings SET status='Deal', buyer_id=?, deal_price=0, deal_kind='swap', swap_with=?, deal_at=?, deal_id=? WHERE id=?",
+                   (l["seller_id"], l["id"], ts, did, swap_l["id"]))
         targets.append(swap_l)
     if offer_id:
         db.execute("UPDATE offers SET status='accepted', updated=? WHERE id=?", (ts, offer_id))
@@ -732,27 +797,147 @@ def make_deal(db, actor, l, buyer_id, price, kind, swap_l=None, offer_id=None):
     other = l["seller_id"] if actor == buyer_id else buyer_id
     what = ("swap" + (f" (+{money(price)} top-up)" if price else "")) if kind == "swap" else money(price)
     add_msg(db, l["id"], actor, other,
-            f"🤝 Deal made ({what}). The item is now hidden from the marketplace. Meet at: {l['location']}. "
-            f"Changed your mind? Either of you can cancel it from My List and the item goes back on sale.", "system")
+            f"🤝 Offer accepted - deal made ({what}). The item is now hidden from the marketplace. "
+            "Next: agree a meet-up day and time in the progress panel. The deal is complete only when BOTH of you "
+            "confirm the hand-over. Either of you can still cancel before that and the item goes back on sale.", "system")
     db.commit()
 
 
-def cancel_deal(db, actor, l, reason):
-    main = main_listing_for(db, l)
-    ids = {l["id"]}
-    if l["swap_with"]:
-        ids.add(l["swap_with"])
+def cancel_deal(db, actor, d, reason):
+    """Cancel an active deal: items go back on the marketplace and the other person is told why."""
+    ids = [d["listing_id"]] + ([d["swap_listing_id"]] if d["swap_listing_id"] else [])
     for i in ids:
         x = get_listing(db, i)
         new = "Expired" if x["is_bundle"] and x["expires_at"] and x["expires_at"] < now() else "Available"
-        db.execute("UPDATE listings SET status=?, buyer_id=NULL, deal_price=NULL, deal_kind=NULL, swap_with=NULL, deal_at=NULL WHERE id=?", (new, i))
+        db.execute("UPDATE listings SET status=?, buyer_id=NULL, deal_price=NULL, deal_kind=NULL, swap_with=NULL, deal_at=NULL, deal_id=NULL WHERE id=?", (new, i))
     marks = ",".join("?" * len(ids))
     db.execute(f"UPDATE offers SET status='cancelled', reason=?, updated=? WHERE status='accepted' AND listing_id IN ({marks})",
                (reason, now(), *ids))
-    # `main` is a snapshot taken before the reset, so its parties are still the deal's parties
-    other = main["buyer_id"] if actor == main["seller_id"] else main["seller_id"]
-    add_msg(db, main["id"], actor, other, f"↩️ Deal cancelled. Reason: {reason}. The item is back on the marketplace.", "system")
+    db.execute("UPDATE deals SET status='cancelled', cancel_reason=?, cancelled_by=? WHERE id=?", (reason, actor, d["id"]))
+    other = d["buyer_id"] if actor == d["seller_id"] else d["seller_id"]
+    add_msg(db, d["listing_id"], actor, other,
+            f"↩️ {user_name(db, actor)} cancelled the deal. Reason: {reason}. The item is back on the marketplace.", "system")
     db.commit()
+
+
+def complete_deal(db, actor, d):
+    """Both sides verified the hand-over: close the transaction. Items stay hidden (history for both)."""
+    ids = [d["listing_id"]] + ([d["swap_listing_id"]] if d["swap_listing_id"] else [])
+    db.execute("UPDATE deals SET status='completed', completed_at=? WHERE id=?", (now(), d["id"]))
+    db.execute(f"UPDATE listings SET status='Sold' WHERE id IN ({','.join('?' * len(ids))})", ids)
+    other = d["buyer_id"] if actor == d["seller_id"] else d["seller_id"]
+    add_msg(db, d["listing_id"], actor, other, "🎉 Transaction complete! Both of you confirmed the hand-over. Thank you for reusing!", "system")
+    db.commit()
+
+
+def my_deal(db, did, active=True):
+    d = get_deal(db, did)
+    if not d or g.user["id"] not in (d["seller_id"], d["buyer_id"]):
+        abort(404)
+    if active and d["status"] != "active":
+        flash("This deal is already closed.", "warn")
+        return None
+    return d
+
+
+def deal_back(d, me):
+    return url_for("chat", lid=d["listing_id"], other=d["buyer_id"] if me == d["seller_id"] else d["seller_id"])
+
+
+@app.route("/deal/<int:did>/meet", methods=["POST"])
+@login_required
+def deal_meet(did):
+    """Either person proposes (or re-proposes) the meet-up day, time (12-hour + AM/PM), place and payment."""
+    db, me, f = get_db(), g.user["id"], request.form
+    d = my_deal(db, did)
+    if not d:
+        return redirect(url_for("my_list"))
+    back = safe_next(deal_back(d, me))
+    if d["seller_confirmed_at"] or d["buyer_confirmed_at"]:
+        flash("Someone already confirmed the hand-over. Undo that confirmation first if you need to reschedule.", "warn")
+        return redirect(back)
+    iso, err = dl.parse_meet_time(f.get("date"), f.get("hour"), f.get("minute"), f.get("ampm"))
+    if err:
+        flash(err, "error")
+        return redirect(back)
+    place = f.get("place") if f.get("place") in LOCATIONS else get_listing(db, d["listing_id"])["location"]
+    pay = f.get("pay") if f.get("pay") in PAYMENT_METHODS else PAYMENT_METHODS[0]
+    if (d["price"] or 0) <= 0:
+        pay = PAYMENT_METHODS[2]
+    note = f.get("note", "").strip()[:200]
+    db.execute("UPDATE deals SET meet_at=?, meet_place=?, meet_note=?, pay_method=?, meet_by=?, meet_status='proposed' WHERE id=?",
+               (iso, place, note, pay, me, did))
+    other = d["buyer_id"] if me == d["seller_id"] else d["seller_id"]
+    add_msg(db, d["listing_id"], me, other,
+            f"📅 {user_name(db, me)} proposed a meet-up: {dl.fmt_dt(iso)} at {place}"
+            f"{' (' + note + ')' if note else ''}. Open the progress panel to accept or suggest another time.", "system")
+    db.commit()
+    flash("Meet-up proposal sent. Waiting for the other person to accept.", "ok")
+    return redirect(back)
+
+
+@app.route("/deal/<int:did>/meet/accept", methods=["POST"])
+@login_required
+def deal_meet_accept(did):
+    db, me = get_db(), g.user["id"]
+    d = my_deal(db, did)
+    if not d:
+        return redirect(url_for("my_list"))
+    back = safe_next(deal_back(d, me))
+    if d["meet_status"] != "proposed" or d["meet_by"] == me:
+        flash("There is no meet-up proposal for you to accept.", "warn")
+        return redirect(back)
+    db.execute("UPDATE deals SET meet_status='confirmed' WHERE id=?", (did,))
+    add_msg(db, d["listing_id"], me, d["meet_by"],
+            f"✅ {user_name(db, me)} accepted the meet-up: {dl.fmt_dt(d['meet_at'])} at {d['meet_place']}. See you there!", "system")
+    db.commit()
+    flash("Meet-up confirmed.", "ok")
+    return redirect(back)
+
+
+@app.route("/deal/<int:did>/confirm", methods=["POST"])
+@login_required
+def deal_confirm(did):
+    """Each person verifies the hand-over separately. When both have, the transaction completes."""
+    db, me = get_db(), g.user["id"]
+    d = my_deal(db, did)
+    if not d:
+        return redirect(url_for("my_list"))
+    back = safe_next(deal_back(d, me))
+    col = "seller_confirmed_at" if me == d["seller_id"] else "buyer_confirmed_at"
+    if d["meet_status"] != "confirmed":
+        flash("Agree on a meet-up first - then confirm once you have actually met.", "warn")
+    elif d[col]:
+        flash("You already confirmed. Waiting for the other person.", "warn")
+    else:
+        db.execute(f"UPDATE deals SET {col}=? WHERE id=?", (now(), did))
+        d = get_deal(db, did)
+        other = d["buyer_id"] if me == d["seller_id"] else d["seller_id"]
+        if d["seller_confirmed_at"] and d["buyer_confirmed_at"]:
+            complete_deal(db, me, d)
+            flash("🎉 Transaction complete! Both sides verified.", "ok")
+        else:
+            verb = "exchanged the items" if d["swap_listing_id"] else ("handed over the item" if me == d["seller_id"] else "received the item")
+            add_msg(db, d["listing_id"], me, other, f"✔ {user_name(db, me)} confirmed they {verb}. Waiting for you to confirm too.", "system")
+            db.commit()
+            flash("Thanks! Waiting for the other person to confirm too.", "ok")
+    return redirect(back)
+
+
+@app.route("/deal/<int:did>/unconfirm", methods=["POST"])
+@login_required
+def deal_unconfirm(did):
+    db, me = get_db(), g.user["id"]
+    d = my_deal(db, did)
+    if not d:
+        return redirect(url_for("my_list"))
+    col = "seller_confirmed_at" if me == d["seller_id"] else "buyer_confirmed_at"
+    db.execute(f"UPDATE deals SET {col}=NULL WHERE id=?", (did,))
+    other = d["buyer_id"] if me == d["seller_id"] else d["seller_id"]
+    add_msg(db, d["listing_id"], me, other, f"↩️ {user_name(db, me)} undid their confirmation.", "system")
+    db.commit()
+    flash("Your confirmation was removed.", "ok")
+    return redirect(safe_next(deal_back(d, me)))
 
 
 @app.route("/listing/<int:lid>/buy", methods=["POST"])
@@ -767,7 +952,7 @@ def buy_now(lid):
         return redirect(url_for("index"))
     db.execute("UPDATE offers SET status='withdrawn', updated=? WHERE listing_id=? AND buyer_id=? AND status IN ('pending','countered')", (now(), lid, me))
     make_deal(db, me, l, me, l["price"] if l["type"] == "sell" else 0, "buy")
-    flash("Deal made! Find it under 'Deals I'm buying' in My List. Chat with the seller to arrange the meet-up.", "ok")
+    flash("Deal made! Track it in My List. Use the progress panel to agree a meet-up with the seller.", "ok")
     return redirect(url_for("chat", lid=lid, other=l["seller_id"]))
 
 
@@ -905,12 +1090,13 @@ def offer_action(oid, action):
 def cancel_deal_route(lid):
     db, me = get_db(), g.user["id"]
     l = get_listing(db, lid)
-    if not l or l["status"] != "Deal" or me not in (l["seller_id"], l["buyer_id"]):
+    d = get_deal(db, l["deal_id"]) if l and l["deal_id"] else None
+    if not d or d["status"] != "active" or me not in (d["seller_id"], d["buyer_id"]):
         abort(403)
     reason = request.form.get("reason", "").strip()[:300] or "Changed my mind"
-    cancel_deal(db, me, l, reason)
+    cancel_deal(db, me, d, reason)
     flash("Deal cancelled. The item is back on the marketplace.", "ok")
-    return redirect(url_for("my_list"))
+    return redirect(safe_next(url_for("my_list")))
 
 
 # ================================================================ chat + notifications
@@ -927,11 +1113,27 @@ def chat_ctx(db, lid, other):
     db.commit()
     open_offer = next((x for x in offers.values() if x["status"] in ("pending", "countered")), None)
     return dict(l=l, o=o, msgs=msgs, offers=offers, open_offer=open_offer, buyer_id=buyer_id,
-                is_seller=(me == l["seller_id"]), back=url_for("chat", lid=lid, other=other))
+                is_seller=(me == l["seller_id"]), back=url_for("chat", lid=lid, other=other),
+                prog=thread_progress(db, l, buyer_id))
+
+
+def thread_progress(db, l, buyer_id):
+    """The 'how far is the item' panel: an open offer/swap proposal, or the deal (active or completed)."""
+    d = db.execute("SELECT * FROM deals WHERE listing_id=? AND buyer_id=? AND status IN ('active','completed') "
+                   "ORDER BY id DESC LIMIT 1", (l["id"], buyer_id)).fetchone()
+    if d:
+        return dict(kind="deal", deal=deal_view(db, d), **dl.deal_progress(d))
+    o = active_offer(db, l["id"], buyer_id)
+    if o:
+        return dict(kind="offer", offer=enrich_offer(db, o), **dl.offer_progress(o["status"]))
+    return None
 
 
 def chat_sig(ctx):
-    raw = f"{ctx['msgs'][-1]['id'] if ctx['msgs'] else 0}|{len(ctx['msgs'])}|{ctx['l']['status']}|" + \
+    d = (ctx.get("prog") or {}).get("deal") or {}
+    deal_state = "|".join(str(d.get(k)) for k in ("id", "status", "meet_status", "meet_at", "meet_place", "meet_note", "meet_by",
+                                                   "pay_method", "seller_confirmed_at", "buyer_confirmed_at"))
+    raw = f"{ctx['msgs'][-1]['id'] if ctx['msgs'] else 0}|{len(ctx['msgs'])}|{ctx['l']['status']}|{deal_state}|" + \
           "|".join(f"{k}:{v['status']}:{v['counter_amount']}" for k, v in sorted(ctx["offers"].items()))
     return hashlib.md5(raw.encode()).hexdigest()[:12]
 
@@ -939,14 +1141,30 @@ def chat_sig(ctx):
 @app.route("/chat/<int:lid>/<int:other>", methods=["GET", "POST"])
 @login_required
 def chat(lid, other):
-    db = get_db()
+    db, me = get_db(), g.user["id"]
     if request.method == "POST":
         chat_ctx(db, lid, other)  # validates access
         body = request.form.get("body", "").strip()
-        if body:
-            add_msg(db, lid, g.user["id"], other, body)
+        f = request.files.get("media")
+        name = kind = None
+        if f and f.filename:
+            try:
+                name, kind = md.save_chat_media(f, CHAT_DIR)
+            except ValueError as e:
+                flash(str(e), "error")
+                return redirect(url_for("chat", lid=lid, other=other))
+        if body or name:
+            db.execute("INSERT INTO messages(listing_id,sender_id,receiver_id,body,kind,media,media_type,is_read,created) "
+                       "VALUES(?,?,?,?,'text',?,?,0,?)",
+                       (lid, me, other, body[:1000] or ("📷 Photo" if kind == "image" else "🎬 Video"), name, kind, now()))
             db.commit()
         return redirect(url_for("chat", lid=lid, other=other))
+    # A swap's second item shares the main item's chat thread, so send people there.
+    d2 = db.execute("SELECT listing_id FROM deals WHERE swap_listing_id=? AND status IN ('active','completed') AND "
+                    "((seller_id=? AND buyer_id=?) OR (seller_id=? AND buyer_id=?)) ORDER BY id DESC LIMIT 1",
+                    (lid, me, other, other, me)).fetchone()
+    if d2:
+        return redirect(url_for("chat", lid=d2["listing_id"], other=other))
     ctx = chat_ctx(db, lid, other)
     return render_template("chat.html", sig=chat_sig(ctx), **ctx)
 
@@ -955,7 +1173,21 @@ def chat(lid, other):
 @login_required
 def chat_feed(lid, other):
     ctx = chat_ctx(get_db(), lid, other)
-    return jsonify(sig=chat_sig(ctx), html=render_template("_chat_msgs.html", **ctx))
+    return jsonify(sig=chat_sig(ctx), html=render_template("_chat_msgs.html", **ctx),
+                   panel=render_template("_deal_panel.html", **ctx))
+
+
+@app.route("/chat-media/<int:mid>")
+@login_required
+def chat_media(mid):
+    """Chat photos/videos are private: only the two people in the conversation can open them."""
+    m = get_db().execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone()
+    if not m or not m["media"] or g.user["id"] not in (m["sender_id"], m["receiver_id"]):
+        abort(404)
+    resp = send_from_directory(CHAT_DIR, m["media"], mimetype=md.MIME.get(m["media"].rsplit(".", 1)[-1]), conditional=True)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "private, max-age=3600"
+    return resp
 
 
 @app.route("/inbox")
@@ -1008,8 +1240,11 @@ def admin():
                          "JOIN users u ON u.id=r.reporter_id ORDER BY r.resolved, r.id DESC").fetchall()
     one = lambda s: db.execute(s).fetchone()[0]  # noqa: E731
     stats = {"users": one("SELECT COUNT(*) FROM users"), "listings": one("SELECT COUNT(*) FROM listings WHERE status='Available'"),
-             "deals": one("SELECT COUNT(*) FROM listings WHERE status='Deal'"), "free": one("SELECT COUNT(*) FROM listings WHERE type='free'")}
-    return render_template("admin.html", reports=reports, stats=stats, users=db.execute("SELECT * FROM users ORDER BY id DESC").fetchall())
+             "deals": one("SELECT COUNT(*) FROM deals WHERE status='active'"),
+             "completed": one("SELECT COUNT(*) FROM deals WHERE status='completed'")}
+    default_admin = check_password_hash(g.user["password_hash"], "admin123")
+    return render_template("admin.html", reports=reports, stats=stats, default_admin=default_admin,
+                           users=db.execute("SELECT * FROM users ORDER BY id DESC").fetchall())
 
 
 @app.route("/admin/resolve/<int:rid>", methods=["POST"])
@@ -1020,6 +1255,88 @@ def resolve(rid):
     return redirect(url_for("admin"))
 
 
+@app.route("/admin/verify/<int:uid>", methods=["POST"])
+@admin_required
+def admin_verify(uid):
+    """Fallback when a student's verification email can't be delivered: the admin confirms them by hand."""
+    get_db().execute("UPDATE users SET verified=1, code=NULL WHERE id=?", (uid,))
+    get_db().commit()
+    flash("User verified manually.", "ok")
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/email", methods=["GET", "POST"])
+@admin_required
+def admin_email():
+    """Connect a sender mailbox so verification codes really reach students' inboxes (no .env editing needed)."""
+    if request.method == "POST":
+        f = request.form
+        try:
+            port = int(f.get("port") or 587)
+        except ValueError:
+            port = 587
+        mode = f.get("mode") if f.get("mode") in ("starttls", "ssl", "none") else "starttls"
+        mailer.save_config(dict(host=f.get("host", ""), port=port, user=f.get("user", ""), password=f.get("password", ""),
+                                sender=f.get("sender", ""), mode=mode))
+        if f.get("action") == "test":
+            to = f.get("test_to", "").strip() or g.user["email"]
+            ok, err = mailer.send(to, f"{SITE_NAME} test email", f"If you can read this, {SITE_NAME} email works.\n")
+            flash(f"✅ Test email sent to {to}. Check the inbox (and Spam). If it arrives, student codes will too." if ok
+                  else f"❌ Test failed: {err}", "ok" if ok else "error")
+        else:
+            flash("Email settings saved.", "ok")
+        return redirect(url_for("admin_email"))
+    cfg = mailer.get_config()
+    return render_template("admin_email.html", cfg=cfg, has_password=bool(cfg["password"]),
+                           providers=mailer.PROVIDERS, configured=mailer.is_configured(cfg))
+
+
+# ================================================================ settings (colours, profile, password)
+@app.route("/settings")
+def settings():
+    return render_template("settings.html")
+
+
+@app.route("/settings/theme", methods=["POST"])
+@login_required
+def settings_theme():
+    """Saves a logged-in user's colour theme so it follows them to other devices (guests use browser storage)."""
+    data = request.get_json(silent=True) or {}
+    clean = None if data.get("reset") else config.clean_theme(data)
+    get_db().execute("UPDATE users SET theme=? WHERE id=?", (json.dumps(clean) if clean else None, g.user["id"]))
+    get_db().commit()
+    return jsonify(ok=True, theme=clean)
+
+
+@app.route("/settings/profile", methods=["POST"])
+@login_required
+def settings_profile():
+    name = request.form.get("name", "").strip()[:60]
+    college = request.form.get("college") if request.form.get("college") in LOCATIONS else g.user["college"]
+    if not name:
+        flash("Please enter your name.", "error")
+    else:
+        get_db().execute("UPDATE users SET name=?, college=? WHERE id=?", (name, college, g.user["id"]))
+        get_db().commit()
+        flash("Profile updated.", "ok")
+    return redirect(url_for("settings"))
+
+
+@app.route("/settings/password", methods=["POST"])
+@login_required
+def settings_password():
+    cur, new = request.form.get("current", ""), request.form.get("new", "")
+    if not check_password_hash(g.user["password_hash"], cur):
+        flash("Your current password is wrong.", "error")
+    elif len(new) < 6:
+        flash("The new password must be at least 6 characters.", "error")
+    else:
+        get_db().execute("UPDATE users SET password_hash=? WHERE id=?", (generate_password_hash(new), g.user["id"]))
+        get_db().commit()
+        flash("Password changed.", "ok")
+    return redirect(url_for("settings"))
+
+
 # ================================================================ AI assistant
 GUIDE = """You are UniReUse Assistant, a friendly helper inside a campus-only second-hand marketplace for university students.
 Explain how the system works in short, clear answers (max ~120 words). Facts about the system:
@@ -1027,8 +1344,12 @@ Explain how the system works in short, clear answers (max ~120 words). Facts abo
 - Sell: '+ Sell' button; choose For sale / Swap only / Free; tick 'Open to swap offers' to allow swaps; Move-Out Bundle groups many items with an expiry.
 - Buyers can Buy now (instant deal at listed price), Make an offer, or Propose a swap using one of their own listings (optional cash top-up).
 - Seller can Accept, set a special price just for that buyer (counter), or Reject - a reason is REQUIRED when rejecting (buyer or seller).
-- When a deal is made the item disappears from the dashboard and only the buyer (Deals I'm buying) and seller (My Listings) see it.
-- Either side can cancel a deal at any time (also after meet-up) from My List; the item returns to the dashboard.
+- When a deal is made the item disappears from the dashboard and only the buyer and seller see it (My List > My deals).
+- After an offer, a progress panel (in the chat and My List) shows: Offer made, Offer accepted, Meet-up agreed, Verified by both, Completed.
+- Either person proposes a meet-up (date, hour, minute, AM/PM, campus place, payment); the other accepts or suggests another time.
+- After meeting, BOTH seller and buyer press their own confirm button (hand-over / received). Only then is the transaction complete.
+- Either side can cancel an active deal (also after meet-up, before both confirm) from My List; the item returns to the dashboard.
+- Chat supports sending photos and videos with the paperclip button. Settings (menu) lets users pick colours, dark mode, roundness and text size.
 - My List: edit listings with the Edit button, delete, view offers and deals. Notifications: bell icon badge and pop-up toasts for new messages/offers.
 - Safety: meet at campus points in daylight, inspect before paying, report suspicious listings.
 Never invent features that are not listed."""
@@ -1042,6 +1363,10 @@ KB = [
     (["offer", "bargain", "negotiat", "haggle"], "Open an item and enter your offer (RM) → the seller gets a notification. They can **Accept** (deal made), **set a special price** for you, or **Reject with a reason**. You can withdraw an open offer anytime. Follow everything in 💬 Chat.", ["How do swaps work?", "What is a deal?"]),
     (["swap", "trade", "exchange", "barter"], "**Swaps:** open a listing marked 🔄 Swap-friendly → *Propose a swap* → choose one of your own available items (optionally add a cash top-up) → send. The seller can accept, ask for a different top-up, or reject with a reason. When accepted, **both items** leave the dashboard and appear in each other's My List.", ["How do I cancel a deal?"]),
     (["buy now", "buy", "purchase", "claim"], "On any For-sale or Free item press **Buy now** / **Claim for free** to make a deal instantly at the listed price. Prefer to negotiate? Make an offer instead. After a deal, chat to agree the meet-up time.", ["What is a deal?"]),
+    (["transaction", "hand over", "handover", "confirm", "received", "completed", "progress", "step", "both sides"], "After the seller accepts an offer, a **progress panel** appears in the chat (and in My List): *Offer made → Offer accepted → Meet-up agreed → Verified by both → Completed*. After you meet, **seller and buyer each press their own confirm button** (hand-over / received). The deal completes only when both have confirmed.", ["How do I set a meet-up time?", "How do I cancel a deal?"]),
+    (["meet-up", "meetup", "meet up", "schedule", "what time", "time and place", "when and where", "am or pm", "pm"], "In the progress panel choose **Propose meet-up**: pick the date, hour, minutes and **AM/PM**, the campus place and how you'll pay. The other person presses **Accept** or suggests another time. Both of you get a notification each time.", ["How does the transaction finish?"]),
+    (["photo", "video", "picture", "image", "attach", "paperclip", "send file"], "In any chat press the **📎 paperclip**, choose a photo (JPG/PNG/WEBP/GIF) or a video (MP4/MOV/WEBM) and Send. Only you and the other person can open it. Limits: photos 10 MB, videos 40 MB.", []),
+    (["colour", "color", "theme", "dark mode", "settings", "customi", "appearance", "font size"], "Open the **☰ menu → Settings**. Pick a colour preset or create your own (4 colours), choose Light / Dark / Auto, rounded corners and text size. It saves instantly and follows your account.", []),
     (["deal", "disappear", "hidden", "dashboard", "where did my item go"], "When a deal is made the item **disappears from the dashboard**. Only the buyer (My List → *Deals I'm buying*) and the seller (My List → *My listings*) can see it. If someone backs out, cancel the deal and it returns to the dashboard.", ["How do I cancel a deal?"]),
     (["cancel", "change my mind", "changed my mind", "back out", "relist", "return to"], "Go to **My List**, find the deal and press **Cancel deal** (add a short reason). It works for both buyer and seller, even after meeting up. The item instantly returns to the dashboard and the other person is notified.", ["What is a deal?"]),
     (["edit", "update listing", "change listing", "modify"], "Go to **My List → My listings → Edit**. You can change the title, price, photo, meet-up point, swap settings and bundle items. Items in an active deal can't be edited - cancel the deal first.", []),
@@ -1068,7 +1393,7 @@ def assistant_context():
     on_mine = n("SELECT COUNT(*) FROM offers o JOIN listings l ON l.id=o.listing_id "
                 "WHERE l.seller_id=? AND o.status IN ('pending','countered')")
     mine = n("SELECT COUNT(*) FROM offers WHERE buyer_id=? AND status IN ('pending','countered')")
-    buying = n("SELECT COUNT(*) FROM listings WHERE buyer_id=? AND status='Deal'")
+    buying = n("SELECT COUNT(*) FROM deals WHERE buyer_id=? AND status='active'")
     unread = n("SELECT COUNT(*) FROM messages WHERE receiver_id=? AND is_read=0")
     return (f"User {g.user['name']} has: {on_mine} open offers on their items, {mine} open offers they made, "
             f"{buying} deals they are buying, {unread} unread messages.")
@@ -1131,6 +1456,12 @@ def e403(_):
 @app.errorhandler(404)
 def e404(_):
     return render_template("error.html", msg="Page not found (it may be in a private deal)."), 404
+
+
+@app.errorhandler(413)
+def e413(_):
+    return render_template("error.html", msg=f"That file is too large. Photos can be up to {md.MAX_IMAGE_MB} MB and "
+                                              f"videos up to {md.MAX_VIDEO_MB} MB."), 413
 
 
 @app.errorhandler(400)
